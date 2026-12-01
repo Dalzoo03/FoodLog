@@ -17,7 +17,7 @@ struct CandidateRoute: Identifiable { let id: UUID }
     var lastEvent = "아직 수신한 지역 이벤트가 없어요."
     var errorMessage: String?
     var route: CandidateRoute?
-    private let regionPrefix = "foodlog."
+    private let regionPrefix = GeofenceRegion.prefix
 
     init(store: DiaryStore) {
         self.store = store
@@ -49,11 +49,9 @@ struct CandidateRoute: Identifiable { let id: UUID }
         let target = try store.restaurants().first(where: \.monitoringEnabled)
         let available = CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self)
         let authorized = locationStatus == .authorizedAlways && fullAccuracy && CLLocationManager.locationServicesEnabled()
-        let desiredID = target.map { regionPrefix + $0.id.uuidString }
+        let desired = target.flatMap { GeofenceRegion.make(for: $0, maximumRadius: manager.maximumRegionMonitoringDistance) }
         for region in manager.monitoredRegions where region.identifier.hasPrefix(regionPrefix) {
-            let circle = region as? CLCircularRegion
-            let same = region.identifier == desiredID && circle?.center.latitude == target?.latitude && circle?.center.longitude == target?.longitude
-            if !authorized || !available || !same { manager.stopMonitoring(for: region) }
+            if !authorized || !available || region.identifier != desired?.identifier { manager.stopMonitoring(for: region) }
         }
         guard let target else { monitoringStatus = "자동 감지 꺼짐"; return }
         guard available else { monitoringStatus = "이 기기에서는 지역 감지를 사용할 수 없어요."; return }
@@ -61,16 +59,11 @@ struct CandidateRoute: Identifiable { let id: UUID }
             monitoringStatus = "설정 대기 · 위치 ‘항상’ 및 정확한 위치가 필요해요."
             return
         }
-        guard let lat = target.latitude, let lon = target.longitude else { monitoringStatus = "좌표가 필요해요."; return }
-        let radius = min(150, manager.maximumRegionMonitoringDistance)
-        guard radius > 0 else { monitoringStatus = "감지 반경을 사용할 수 없어요."; return }
-        let id = regionPrefix + target.id.uuidString
-        if manager.monitoredRegions.contains(where: { $0.identifier == id }) {
+        guard let region = desired else { monitoringStatus = "유효한 좌표와 감지 반경이 필요해요."; return }
+        if manager.monitoredRegions.contains(where: { GeofenceRegion.matches($0, restaurant: target, maximumRadius: manager.maximumRegionMonitoringDistance) }) {
             monitoringStatus = "시스템 등록 확인 · 실제 감지는 현장 확인 필요"
             return
         }
-        let region = CLCircularRegion(center: CLLocationCoordinate2D(latitude: lat, longitude: lon), radius: radius, identifier: id)
-        region.notifyOnEntry = true; region.notifyOnExit = true
         monitoringStatus = "시스템 등록 요청 중"
         manager.startMonitoring(for: region)
     }
@@ -87,11 +80,10 @@ struct CandidateRoute: Identifiable { let id: UUID }
     }
     private func activeRestaurant(for region: CLRegion) -> UUID? {
         guard region.identifier.hasPrefix(regionPrefix), locationStatus == .authorizedAlways, fullAccuracy,
-              let id = UUID(uuidString: String(region.identifier.dropFirst(regionPrefix.count))) else { return nil }
+              let id = GeofenceRegion.restaurantID(from: region) else { return nil }
         do {
-            guard let place = try store.restaurants().first(where: { $0.id == id && $0.monitoringEnabled }),
-                  let circle = region as? CLCircularRegion,
-                  circle.center.latitude == place.latitude, circle.center.longitude == place.longitude else { return nil }
+            guard let place = try store.restaurant(id),
+                  GeofenceRegion.matches(region, restaurant: place, maximumRadius: manager.maximumRegionMonitoringDistance) else { return nil }
             return id
         } catch { errorMessage = "감지 대상 정보를 읽지 못했어요."; return nil }
     }
@@ -111,6 +103,7 @@ struct CandidateRoute: Identifiable { let id: UUID }
         } catch { errorMessage = "이탈 상태를 저장하지 못했어요." }
     }
     func locationManager(_ manager: CLLocationManager, monitoringDidFailFor region: CLRegion?, withError error: Error) {
+        if let region, activeRestaurant(for: region) == nil { return }
         monitoringStatus = "지역 등록 또는 감지 실패 (코드 \((error as NSError).code))"
     }
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
@@ -127,6 +120,14 @@ struct CandidateRoute: Identifiable { let id: UUID }
             }
         } catch { errorMessage = error.localizedDescription }
     }
+    static func submitNotification(add: () async throws -> Void, record: (String?) throws -> Void) async throws -> Bool {
+        let errorCode: String?
+        do { try await add(); errorCode = nil }
+        catch { errorCode = "notification-\((error as NSError).code)" }
+        // A persistence failure leaves the reservation unknown; it must not invent a scheduler failure.
+        try record(errorCode)
+        return errorCode == nil
+    }
     private func notify(_ candidateID: UUID) async {
         let settings = await notifications.notificationSettings()
         guard [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus) else { return }
@@ -141,13 +142,10 @@ struct CandidateRoute: Identifiable { let id: UUID }
             content.sound = .default
             content.userInfo = ["candidateID": candidateID.uuidString]
             let request = UNNotificationRequest(identifier: attempt.requestID, content: content, trigger: nil)
-            do {
-                try await notifications.add(request)
-                try store.finishNotification(attemptID, errorCode: nil)
-            } catch {
-                try store.finishNotification(attemptID, errorCode: "notification-\((error as NSError).code)")
-                errorMessage = "알림 요청에 실패했어요. 방문 후보는 확인 대기에 보관했어요."
-            }
+            let submitted = try await Self.submitNotification(add: { try await self.notifications.add(request) }, record: {
+                try self.store.finishNotification(attemptID, errorCode: $0)
+            })
+            if !submitted { errorMessage = "알림 요청에 실패했어요. 방문 후보는 확인 대기에 보관했어요." }
             await cleanNotifications()
         } catch { errorMessage = "알림 처리 상태를 저장하지 못했어요. 확인 대기 목록을 확인해 주세요." }
     }
@@ -163,9 +161,9 @@ struct CandidateRoute: Identifiable { let id: UUID }
                 let delivered = await self.notifications.deliveredNotifications().map { $0.request.identifier }
                 return pending + delivered
             }, validIDs: {
-                let places = try self.store.restaurants()
+                let enabledIDs = Set(try self.store.restaurants().filter(\.monitoringEnabled).map(\.id))
                 return Set(try self.store.candidates().filter { candidate in
-                    candidate.status == "pending" && places.contains { $0.id == candidate.proposedRestaurantID && $0.monitoringEnabled }
+                    candidate.status == "pending" && enabledIDs.contains(candidate.proposedRestaurantID)
                 }.map { "candidate-" + $0.id.uuidString })
             })
             notifications.removePendingNotificationRequests(withIdentifiers: stale)

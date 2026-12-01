@@ -160,7 +160,7 @@ final class DiaryStoreTests: XCTestCase {
             let writable = DiaryStore(container: try FoodLogData.container(url: url))
             _ = try restaurant(writable)
         }
-        let schema = Schema(versionedSchema: FoodLogSchemaV1.self)
+        let schema = Schema(versionedSchema: FoodLogSchemaV2.self)
         let configuration = ModelConfiguration(schema: schema, url: url, allowsSave: false, cloudKitDatabase: .none)
         let store = DiaryStore(container: try ModelContainer(for: schema, configurations: [configuration]))
         XCTAssertThrowsError(try restaurant(store))
@@ -185,4 +185,17 @@ final class DiaryStoreTests: XCTestCase {
         XCTAssertEqual(try reopened.candidates().first(where: { $0.id == candidateID })?.confirmedVisitID, visitID)
         XCTAssertEqual(try reopened.visits().first?.memo, "재실행")
     }
+    func testMovingConfirmedVisitPreservesLinkWhenOldSelectedRestaurantIsDeleted() throws {
+        let store = try makeStore()
+        let proposed = try restaurant(store), selected = try restaurant(store), corrected = try restaurant(store)
+        let candidate = try XCTUnwrap(store.receiveEntry(restaurantID: proposed.id, now: now, simulated: true))
+        let visit = try store.confirm(candidateID: candidate.id, restaurantID: selected.id, visitedAt: now, memo: "", now: now)
+        _ = try store.saveVisit(id: visit.id, restaurantID: corrected.id, visitedAt: now, memo: "정정", now: now)
+        XCTAssertEqual(candidate.proposedRestaurantID, proposed.id)
+        XCTAssertEqual(candidate.selectedRestaurantID, corrected.id)
+        try store.deleteRestaurant(selected.id)
+        XCTAssertEqual(try store.candidates().first?.confirmedVisitID, visit.id)
+        XCTAssertEqual(try store.visits().first?.restaurantID, corrected.id)
+    }
+
 }

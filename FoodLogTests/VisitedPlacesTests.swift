@@ -69,4 +69,26 @@ final class VisitedPlacesTests: XCTestCase {
         XCTAssertEqual(region.span.longitudeDelta, 1.4, accuracy: 0.000001)
     }
 
+    func testMapRegionCrossesDateLineWithoutZoomingOutToTheWholeWorld() throws {
+        let first = place("동쪽", latitude: -17, longitude: 179.8)
+        let second = place("서쪽", latitude: -17.1, longitude: -179.8)
+        let summary = VisitedPlaceSummary.make(restaurants: [first, second], visits: [visit(first), visit(second)])
+        let region = try XCTUnwrap(VisitedPlaceSummary.mapRegion(for: summary))
+        XCTAssertEqual(abs(region.center.longitude), 180, accuracy: 0.000001)
+        XCTAssertEqual(region.span.longitudeDelta, 0.56, accuracy: 0.000001)
+    }
+
+    func testExactlyOverlappingCoordinatesKeepEveryPlaceSelectableInRecentOrder() {
+        let a = Restaurant(id: UUID(), name: "A", address: "", latitude: 37.5, longitude: 127)
+        let b = Restaurant(id: UUID(), name: "B", address: "", latitude: 37.5, longitude: 127)
+        let c = Restaurant(id: UUID(), name: "No location", address: "", latitude: nil, longitude: nil)
+        let visits = [a, b, c].enumerated().map { index, place in
+            Visit(id: UUID(), restaurantID: place.id, visitedAt: Date(timeIntervalSince1970: Double(index)), memo: "", source: "manual")
+        }
+        let groups = MapPinGroup.make(places: VisitedPlaceSummary.make(restaurants: [a, b, c], visits: visits))
+        XCTAssertEqual(groups.count, 1)
+        XCTAssertEqual(groups[0].places.map(\.id), [b.id, a.id])
+        XCTAssertEqual(groups[0].primary.id, b.id)
+    }
+
 }

@@ -1,4 +1,4 @@
-"""Regenerate the dependency-free Xcode project after adding Swift files."""
+"""Regenerate the Xcode project, including the official NAVER Maps package."""
 # shortcut: resets project build/signing settings; add files in Xcode once signing is configured.
 from pathlib import Path
 import hashlib
@@ -24,6 +24,8 @@ def configurations(name, settings):
     return add(name + 'configs', 'XCConfigurationList', buildConfigurations=configs,
                defaultConfigurationIsVisible=0, defaultConfigurationName='Release')
 
+naver_package = add('naver-package', 'XCRemoteSwiftPackageReference', repositoryURL='https://github.com/navermaps/SPM-NMapsMap', requirement=dict(kind='revision', revision='f106f929ced301c915ba840f7f613003a3afdedc'))
+naver_product = add('naver-product', 'XCSwiftPackageProductDependency', package=naver_package, productName='NMapsMap')
 products, groups, targets = [], [], []
 for name, kind, extension in [('FoodLog', 'application', 'app'),
                                ('FoodLogTests', 'bundle.unit-test', 'xctest'),
@@ -46,14 +48,14 @@ for name, kind, extension in [('FoodLog', 'application', 'app'),
                   path=name + '.' + extension, sourceTree='BUILT_PRODUCTS_DIR')
     products.append(product)
     phases = [add(name + 'sources', 'PBXSourcesBuildPhase', buildActionMask=2147483647, files=files, runOnlyForDeploymentPostprocessing=0),
-              add(name + 'frameworks', 'PBXFrameworksBuildPhase', buildActionMask=2147483647, files=[], runOnlyForDeploymentPostprocessing=0),
+              add(name + 'frameworks', 'PBXFrameworksBuildPhase', buildActionMask=2147483647, files=[add('naver-link', 'PBXBuildFile', productRef=naver_product)] if name == 'FoodLog' else [], runOnlyForDeploymentPostprocessing=0),
               add(name + 'resources', 'PBXResourcesBuildPhase', buildActionMask=2147483647, files=resources, runOnlyForDeploymentPostprocessing=0)]
     settings = dict(PRODUCT_NAME='$(TARGET_NAME)', PRODUCT_BUNDLE_IDENTIFIER='com.example.' + name,
                     TARGETED_DEVICE_FAMILY='1,2', CODE_SIGN_STYLE='Automatic', GENERATE_INFOPLIST_FILE='YES',
                     SUPPORTED_PLATFORMS='iphoneos iphonesimulator', SUPPORTS_MACCATALYST='NO')
     dependencies = []
     if name == 'FoodLog':
-        settings.update(INFOPLIST_FILE='FoodLog/Info.plist', INFOPLIST_KEY_UILaunchScreen_Generation='YES',
+        settings.update(LD_RUNPATH_SEARCH_PATHS='$(inherited) @executable_path/Frameworks', INFOPLIST_FILE='FoodLog/Info.plist', INFOPLIST_KEY_UILaunchScreen_Generation='YES',
                         INFOPLIST_KEY_UIApplicationSceneManifest_Generation='YES',
                         MARKETING_VERSION='0.1.0', CURRENT_PROJECT_VERSION='1')
     else:
@@ -66,7 +68,8 @@ for name, kind, extension in [('FoodLog', 'application', 'app'),
             settings.update(TEST_TARGET_NAME='FoodLog')
     targets.append(add(name + 'target', 'PBXNativeTarget', name=name, productName=name,
                        productType='com.apple.product-type.' + kind, productReference=product,
-                       buildConfigurationList=configurations(name, settings), buildPhases=phases, buildRules=[], dependencies=dependencies))
+                       buildConfigurationList=configurations(name, settings), buildPhases=phases, buildRules=[], dependencies=dependencies,
+                       packageProductDependencies=[naver_product] if name == 'FoodLog' else []))
 product_group = add('products', 'PBXGroup', name='Products', sourceTree='<group>', children=products)
 main_group = add('main', 'PBXGroup', sourceTree='<group>', children=groups + [product_group])
 project_settings = dict(CLANG_ENABLE_MODULES='YES', SDKROOT='iphoneos', IPHONEOS_DEPLOYMENT_TARGET='17.0',
@@ -75,7 +78,7 @@ project_settings = dict(CLANG_ENABLE_MODULES='YES', SDKROOT='iphoneos', IPHONEOS
 project = add('project', 'PBXProject', attributes=dict(LastUpgradeCheck='2720', BuildIndependentTargetsInParallel='YES'),
               buildConfigurationList=configurations('project', project_settings), compatibilityVersion='Xcode 14.0',
               developmentRegion='ko', knownRegions=['ko', 'en', 'Base'], mainGroup=main_group, productRefGroup=product_group,
-              projectDirPath='', projectRoot='', targets=targets)
+              projectDirPath='', projectRoot='', targets=targets, packageReferences=[naver_package])
 def encode(value):
     if isinstance(value, dict):
         return '{' + '\n'.join(json.dumps(k) + ' = ' + encode(v) + ';' for k, v in value.items()) + '}'

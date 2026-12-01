@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
+<key>NMFNcpKeyId</key><string>iv3bqc9nij</string>
+<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 <key>CFBundleDisplayName</key><string>FoodLog</string>
 <key>NSLocationWhenInUseUsageDescription</key><string>지도에서 현재 위치를 보여주고 선택한 가게의 방문 후보를 준비하기 위해 위치 권한을 사용해요. 허용하지 않아도 저장된 가게를 보거나 직접 기록할 수 있어요.</string>
 <key>NSLocationAlwaysAndWhenInUseUsageDescription</key><string>앱을 열지 않았을 때도 선택한 가게의 방문 후보를 준비해요. 실제 방문 여부는 직접 확인하며, 이동 경로를 수집하지 않아요.</string>

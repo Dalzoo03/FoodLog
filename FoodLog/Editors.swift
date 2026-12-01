@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 import SwiftData
 import MapKit
 
@@ -14,6 +15,7 @@ struct RestaurantEditor: View {
     @State private var latitude: String
     @State private var longitude: String
     @State private var selectingPoint = false
+    @State private var searching = false
     @State private var error: String?
     @State private var discard = false
 
@@ -36,19 +38,28 @@ struct RestaurantEditor: View {
                         .font(.headline).foregroundStyle(FoodLogStyle.forest)
                     Text("가게를 저장하고, 이곳에서의 식사를 모아보세요.").font(.subheadline).foregroundStyle(.secondary)
                 }
-                Section("가게") {
+                Section {
+                    Button("네이버 음식점 검색", systemImage: "magnifyingglass") { searching = true }
+                } footer: { Text("가게 정보는 검색으로 확인하고 내 기록의 이름·위치는 직접 정해요.") }
+                Section("내 기록의 가게") {
                     TextField("가게 이름", text: $name).accessibilityIdentifier("가게 이름")
                     TextField("주소 또는 지점 (선택)", text: $address)
                 }
                 Section {
                     Button("지도에서 위치 지정", systemImage: "map") { selectingPoint = true }
-                    TextField("위도", text: $latitude).keyboardType(.numbersAndPunctuation).accessibilityIdentifier("위도")
-                    TextField("경도", text: $longitude).keyboardType(.numbersAndPunctuation).accessibilityIdentifier("경도")
+                    if !latitude.isEmpty && !longitude.isEmpty {
+                        Label("지도에 표시할 위치가 있어요", systemImage: "mappin.circle.fill")
+                            .font(.subheadline).foregroundStyle(FoodLogStyle.forest)
+                    }
+                    DisclosureGroup("좌표 직접 입력") {
+                        TextField("위도", text: $latitude).keyboardType(.numbersAndPunctuation).accessibilityIdentifier("위도")
+                        TextField("경도", text: $longitude).keyboardType(.numbersAndPunctuation).accessibilityIdentifier("경도")
+                    }
                     if !latitude.isEmpty || !longitude.isEmpty {
                         Button("좌표 지우기", role: .destructive) { latitude = ""; longitude = "" }
                     }
-                } header: { Text("자동 감지용 위치 (선택)") } footer: {
-                    Text("이름만으로도 저장할 수 있어요. 좌표는 지도로 지정하거나 직접 입력해 주세요. 이 단계에서는 장소 검색을 제공하지 않아요.")
+                } header: { Text("지도에 표시할 위치 (선택)") } footer: {
+                    Text("지도로 위치를 선택하면 방문 기록을 핀으로 모아볼 수 있어요. 위치는 나중에 추가해도 괜찮아요.")
                 }
                 if let error { Section { Text(error).foregroundStyle(.red).accessibilityIdentifier("저장 오류") } }
             }
@@ -62,6 +73,7 @@ struct RestaurantEditor: View {
             .interactiveDismissDisabled(changed)
             .confirmationDialog("작성 중인 내용을 버릴까요?", isPresented: $discard, titleVisibility: .visible) { Button("변경 내용 버리기", role: .destructive) { dismiss() } }
             .sheet(isPresented: $selectingPoint) { CoordinatePicker(latitude: $latitude, longitude: $longitude) }
+            .sheet(isPresented: $searching) { PlaceSearchView(query: name, onUseOwnName: { name = $0 }) }
         }
     }
     private func save() {
@@ -79,18 +91,13 @@ struct CoordinatePicker: View {
     @Binding var longitude: String
     @Environment(\.dismiss) private var dismiss
     @State private var point: CLLocationCoordinate2D?
-    @State private var camera: MapCameraPosition = .region(MKCoordinateRegion(center: CLLocationCoordinate2D(latitude: 37.5665, longitude: 126.9780), span: MKCoordinateSpan(latitudeDelta: 0.05, longitudeDelta: 0.05)))
+    @State private var camera: DiaryMapCamera = .region(MKCoordinateRegion(center: CLLocationCoordinate2D(latitude: 37.5665, longitude: 126.9780), span: MKCoordinateSpan(latitudeDelta: 0.05, longitudeDelta: 0.05)))
     var body: some View {
         NavigationStack {
             VStack {
                 Text("지도를 움직인 뒤 가게 위치를 눌러 주세요.").font(.subheadline).padding(.horizontal)
-                MapReader { proxy in
-                    Map(position: $camera) {
-                        if let point { Marker("선택한 가게", coordinate: point) }
-                    }
-                    .onTapGesture { position in point = proxy.convert(position, from: .local) }
+                NaverDiaryMap(camera: $camera, selectedPoint: point, onTap: { point = $0 })
                     .accessibilityLabel("가게 위치 선택 지도")
-                }
                 if let point { Text("위도 \(point.latitude, specifier: "%.5f") · 경도 \(point.longitude, specifier: "%.5f")").font(.caption) }
             }
             .navigationTitle("가게 위치")
@@ -131,6 +138,11 @@ struct VisitEditor: View {
     @State private var error: String?
     @State private var discard = false
     @State private var saving = false
+    @State private var photos: [VisitPhotoDraft] = []
+    @State private var selectedPhotos: [PhotosPickerItem] = []
+    @State private var importingPhotos = false
+    @State private var photoRevision = 0
+    @State private var photosLoaded = false
 
     init(visit: Visit? = nil, restaurantID: UUID? = nil, candidate: VisitCandidate? = nil, onSaved: (() -> Void)? = nil) {
         self.visit = visit; self.candidate = candidate; self.onSaved = onSaved
@@ -157,10 +169,23 @@ struct VisitEditor: View {
                     }
                     Button("새 가게 등록", systemImage: "plus") { addingRestaurant = true }
                     DatePicker("방문일", selection: $visitedAt, in: ...Date.now)
+                        .environment(\.timeZone, visit?.recordedTimeZone ?? .current)
+                }
+                Section {
+                    if !photos.isEmpty {
+                        VisitPhotoStrip(photos: photos, onRemove: { id in photos.removeAll { $0.id == id } })
+                    }
+                    PhotosPicker(selection: $selectedPhotos, maxSelectionCount: max(1, VisitPhotoImport.limit - photos.count), matching: .images) {
+                        Label("사진 추가", systemImage: "photo.badge.plus")
+                    }.disabled(photos.count >= VisitPhotoImport.limit || importingPhotos || !photosLoaded)
+                        .accessibilityIdentifier("방문 사진 추가")
+                    if importingPhotos { ProgressView("사진을 준비하고 있어요") }
+                } header: { Text("음식 사진 \(photos.count) / 4장") } footer: {
+                    Text("선택한 사진은 용량을 줄여 이 기기에 저장해요. 촬영 위치 정보는 저장하지 않아요.")
                 }
                 Section {
                     TextEditor(text: $memo).frame(minHeight: 140).accessibilityLabel("메모").accessibilityIdentifier("메모")
-                    Text("\(memo.count) / 2,000자").font(.caption).foregroundStyle(.secondary)
+                    Text("\(memo.count) / 2,000자").font(.caption).foregroundStyle(memo.count > 2000 ? Color.red : Color.secondary)
                 } header: { Text("남기고 싶은 기억 (선택)") }
                 if let candidate {
                     Section {
@@ -175,12 +200,45 @@ struct VisitEditor: View {
             .navigationTitle(visit == nil ? "방문 기록 추가" : "기록 수정")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("취소") { discard = true } }
-                ToolbarItem(placement: .confirmationAction) { Button("저장") { save() }.fontWeight(.semibold).disabled(saving || restaurantID == nil) }
+                ToolbarItem(placement: .confirmationAction) { Button("저장") { save() }.fontWeight(.semibold).disabled(saving || restaurantID == nil || importingPhotos || !photosLoaded) }
             }
             .interactiveDismissDisabled()
             .confirmationDialog("작성 중인 내용을 버릴까요?", isPresented: $discard, titleVisibility: .visible) {
                 Button("작성 내용 버리기", role: .destructive) { dismiss() }
             } message: { Text("방문 후보는 확인 대기에 그대로 남아요.") }
+            .onAppear {
+                guard !photosLoaded else { return }
+                do {
+                    photos = try visit.map { try store.photos(for: $0.id).map { VisitPhotoDraft(id: $0.id, data: $0.data) } } ?? []
+                    photosLoaded = true
+                } catch { self.error = "기존 사진을 불러오지 못했어요. 취소 후 다시 열어 주세요." }
+            }
+            .onChange(of: selectedPhotos) { _, items in
+                if !items.isEmpty { importingPhotos = true; photoRevision += 1 }
+            }
+            .task(id: photoRevision) {
+                guard photoRevision > 0, !selectedPhotos.isEmpty else { return }
+                let items = selectedPhotos
+                error = nil
+                defer { importingPhotos = false }
+                var imported: [VisitPhotoDraft] = []
+                var failed = false
+                for item in items.prefix(VisitPhotoImport.limit - photos.count) {
+                    do {
+                        guard let data = try await item.loadTransferable(type: Data.self) else { throw DiaryError.invalid("사진을 불러오지 못했어요.") }
+                        let compressed = try await Task.detached(priority: .userInitiated) { try VisitPhotoImport.compress(data) }.value
+                        try Task.checkCancellation()
+                        imported.append(VisitPhotoDraft(id: UUID(), data: compressed))
+                    } catch {
+                        guard !Task.isCancelled else { return }
+                        failed = true
+                    }
+                }
+                guard !Task.isCancelled else { return }
+                photos.append(contentsOf: imported)
+                selectedPhotos = []
+                if failed { error = "일부 사진을 불러오지 못했어요. 30MB 이하의 다른 사진을 선택해 주세요." }
+            }
             .sheet(isPresented: $addingRestaurant) { RestaurantEditor(onSaved: { restaurantID = $0 }) }
         }
     }
@@ -189,10 +247,10 @@ struct VisitEditor: View {
         saving = true
         do {
             if let candidate {
-                _ = try store.confirm(candidateID: candidate.id, restaurantID: restaurantID, visitedAt: visitedAt, memo: memo)
+                _ = try store.confirm(candidateID: candidate.id, restaurantID: restaurantID, visitedAt: visitedAt, memo: memo, photos: photos)
                 detection.cancelNotification(candidateID: candidate.id)
             } else {
-                _ = try store.saveVisit(id: id, restaurantID: restaurantID, visitedAt: visitedAt, memo: memo)
+                _ = try store.saveVisit(id: id, restaurantID: restaurantID, visitedAt: visitedAt, memo: memo, photos: photos)
             }
             dismiss()
             onSaved?()

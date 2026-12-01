@@ -7,54 +7,72 @@ struct VisitedPlacesHomeView: View {
     let onOpenCandidates: () -> Void
     @Query private var restaurants: [Restaurant]
     @Query private var visits: [Visit]
+    var body: some View {
+        let visited = VisitedPlaceSummary.make(restaurants: restaurants, visits: visits)
+        let places = MapPlace.make(restaurants: restaurants, visited: visited)
+        VisitedPlacesContent(places: places, pinGroups: MapPinGroup.make(entries: places),
+                             pendingCount: pendingCount, onOpenCandidates: onOpenCandidates)
+    }
+}
+
+// Camera and selection updates stay below the history query/projection boundary.
+private struct VisitedPlacesContent: View {
+    let places: [MapPlace]
+    let pinGroups: [MapPinGroup]
+    let pendingCount: Int
+    let onOpenCandidates: () -> Void
+    @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var mode = HomeMode.map
-    @State private var camera: MapCameraPosition = .automatic
+    @State private var camera: DiaryMapCamera = .automatic
     @State private var location = ForegroundMapLocation()
     @State private var selectedID: UUID?
     @State private var adding = false
+    @State private var addingRestaurant = false
     @State private var initialized = false
+    @State private var headerHeight: CGFloat = 150
 
     private enum HomeMode { case map, list }
-    private var places: [VisitedPlaceSummary] { VisitedPlaceSummary.make(restaurants: restaurants, visits: visits) }
-    private var mapped: [VisitedPlaceSummary] { places.filter { $0.coordinate != nil } }
+    private var mapped: [MapPlace] { pinGroups.flatMap(\.places) }
     private var unmappedCount: Int { places.count - mapped.count }
-    private var selectedPlace: Binding<VisitedPlaceSummary?> {
+    private var selectedPlace: Binding<MapPlace?> {
         Binding(get: { places.first { $0.id == selectedID } }, set: { selectedID = $0?.id })
     }
-    private var koreaOverview: MapCameraPosition {
+    private var koreaOverview: DiaryMapCamera {
         .region(MKCoordinateRegion(center: CLLocationCoordinate2D(latitude: 36.5, longitude: 127.8), span: MKCoordinateSpan(latitudeDelta: 6, longitudeDelta: 6)))
     }
 
-    private var savedPlacesCamera: MapCameraPosition {
-        guard let region = VisitedPlaceSummary.mapRegion(for: mapped) else { return koreaOverview }
+    private var savedPlacesCamera: DiaryMapCamera {
+        guard let region = VisitedPlaceSummary.mapRegion(coordinates: mapped.compactMap(\.coordinate)) else { return koreaOverview }
         return .region(region)
     }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Text("방문한 가게 \(places.count)곳").font(.subheadline.weight(.medium)).foregroundStyle(FoodLogStyle.ink)
-                        Spacer()
-                        if pendingCount > 0 {
-                            Button(action: onOpenCandidates) {
-                                Label("확인 대기 \(pendingCount)", systemImage: "tray.full").font(.caption.weight(.semibold))
-                            }.foregroundStyle(FoodLogStyle.ochre).accessibilityIdentifier("대기 후보 보기")
+            Group {
+                if mode == .map {
+                    GeometryReader { proxy in
+                        if textSize.isAccessibilitySize || verticalSizeClass == .compact || headerHeight > proxy.size.height * 0.4 {
+                            VStack(spacing: 0) {
+                                ScrollView { compactHeader.padding(16) }
+                                    .frame(height: min(180, proxy.size.height * 0.35))
+                                map(topInset: 0)
+                            }
+                        } else {
+                            map(topInset: headerHeight).overlay(alignment: .top) { measuredHeader }
                         }
+                    }.onPreferenceChange(MapHeaderHeight.self) { headerHeight = $0 }
+                } else {
+                    VStack(spacing: 0) {
+                        floatingHeader.padding(16)
+                        placeList
                     }
-                    Picker("보기 방식", selection: $mode) {
-                        Label("지도", systemImage: "map").tag(HomeMode.map)
-                        Label("리스트", systemImage: "list.bullet").tag(HomeMode.list)
-                    }.pickerStyle(.segmented).accessibilityIdentifier("지도 리스트 전환")
-                }.padding(.horizontal, 20).padding(.vertical, 12).background(FoodLogStyle.page)
-                if mode == .map { map }
-                else { placeList }
+                }
             }
             .background(FoodLogStyle.page)
-            .navigationTitle("나의 맛집 지도").navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("방문 기록 추가", systemImage: "plus") { adding = true } }
+            .toolbar(.hidden, for: .navigationBar)
+            .sheet(isPresented: $addingRestaurant) { RestaurantEditor() }
             .sheet(isPresented: $adding) { VisitEditor() }
             .sheet(item: selectedPlace) { place in
                 RestaurantMapSheet(restaurant: place.restaurant)
@@ -70,59 +88,90 @@ struct VisitedPlacesHomeView: View {
             .onChange(of: mapped.map(\.id)) { _, _ in
                 if !camera.positionedByUser { camera = savedPlacesCamera }
             }
-            .onChange(of: restaurants.map(\.updatedAt)) { _, _ in
+            .onChange(of: places.map { $0.restaurant.updatedAt }) { _, _ in
                 if !camera.positionedByUser { camera = savedPlacesCamera }
             }
             .onChange(of: location.fixSequence) { _, _ in centerOnUser() }
-            .onChange(of: scenePhase) { _, value in if value == .active { location.refreshAuthorization() } }
+            .onChange(of: scenePhase) { _, value in
+                if value == .active { location.refreshAuthorization() }
+                else if value == .background { location.cancel() }
+            }
+            .onDisappear { location.cancel() }
+            .onChange(of: mode) { _, value in if value == .list { location.cancel() } }
         }
     }
 
-    private var map: some View {
-        Map(position: $camera) {
-            if location.authorized, let coordinate = location.coordinate {
-                Annotation("마지막으로 확인한 내 위치", coordinate: coordinate) {
-                    Circle().fill(.blue.opacity(0.15)).frame(width: 30, height: 30)
-                        .overlay(Circle().fill(.blue).frame(width: 14, height: 14).overlay(Circle().stroke(.white, lineWidth: 2)))
-                        .accessibilityLabel("마지막으로 확인한 내 위치")
-                        .allowsHitTesting(false)
-                }
+    private var compactHeader: some View {
+        VStack(spacing: 12) {
+            HStack {
+                Picker("보기 방식", selection: $mode) {
+                    Text("지도").tag(HomeMode.map)
+                    Text("리스트").tag(HomeMode.list)
+                }.pickerStyle(.segmented).accessibilityIdentifier("지도 리스트 전환")
+                Button { addingRestaurant = true } label: {
+                    Image(systemName: "magnifyingglass").frame(width: 44, height: 44)
+                }.accessibilityLabel("가게 검색·등록")
             }
-            ForEach(mapped) { place in
-                if let coordinate = place.coordinate {
-                    Annotation(place.restaurant.name, coordinate: coordinate, anchor: .bottom) {
-                        Button { selectedID = place.id } label: {
-                            VStack(spacing: 0) {
-                                if place.includesSimulation {
-                                    Text("모의").font(.caption2.weight(.semibold))
-                                        .foregroundStyle(FoodLogStyle.ochre).padding(.horizontal, 6).padding(.vertical, 3)
-                                        .background(FoodLogStyle.pending, in: Capsule())
-                                }
-                                Image(systemName: "fork.knife")
-                                    .font(.system(size: 18, weight: .semibold))
-                                    .foregroundStyle(.white).frame(width: 44, height: 44)
-                                    .background(FoodLogStyle.action, in: Circle())
-                                    .overlay(Circle().stroke(.white, lineWidth: 2))
-                                Image(systemName: "triangle.fill").font(.system(size: 10))
-                                    .rotationEffect(.degrees(180)).foregroundStyle(FoodLogStyle.action).offset(y: -2)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("\(place.restaurant.name), \(place.restaurant.address), 방문 \(place.visitCount)회\(place.includesSimulation ? ", 모의 기록 포함" : "")")
-                        .accessibilityIdentifier("지도 핀 \(place.restaurant.name)")
-                    }
-                }
+            if pendingCount > 0 {
+                Button(action: onOpenCandidates) {
+                    Label("확인 대기 \(pendingCount)", systemImage: "tray.full").font(.caption.weight(.semibold))
+                }.accessibilityIdentifier("대기 후보 보기")
             }
+        }.foregroundStyle(FoodLogStyle.forest)
+    }
+
+    private var measuredHeader: some View {
+        floatingHeader.padding(16).background {
+            GeometryReader { proxy in Color.clear.preference(key: MapHeaderHeight.self, value: proxy.size.height) }
         }
-        .mapStyle(.standard(pointsOfInterest: .excludingAll))
-        .mapControls { MapCompass(); MapScaleView() }
-        .accessibilityIdentifier("방문 지도")
+    }
+
+    private var floatingHeader: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            headerLayout {
+                HStack(spacing: 8) {
+                    Image(systemName: "fork.knife.circle.fill")
+                        .font(.title2).foregroundStyle(FoodLogStyle.forest).accessibilityHidden(true)
+                    Text("FoodLog").font(.headline).foregroundStyle(FoodLogStyle.ink)
+                }
+                if !textSize.isAccessibilitySize { Spacer(minLength: 8) }
+                Picker("보기 방식", selection: $mode) {
+                    Text("지도").tag(HomeMode.map)
+                    Text("리스트").tag(HomeMode.list)
+                }.pickerStyle(.segmented).frame(maxWidth: 180)
+                    .accessibilityIdentifier("지도 리스트 전환")
+                Button { addingRestaurant = true } label: {
+                    Image(systemName: "magnifyingglass").frame(width: 44, height: 44)
+                }.accessibilityLabel("가게 검색·등록")
+            }
+            .padding(10)
+            .background(FoodLogStyle.page, in: RoundedRectangle(cornerRadius: 28))
+            .overlay { RoundedRectangle(cornerRadius: 28).strokeBorder(FoodLogStyle.sage, lineWidth: 1) }
+            .shadow(color: .black.opacity(0.08), radius: 12, y: 4)
+            headerLayout {
+                Text("내 가게 \(places.count)곳 · 방문 \(places.filter { $0.visitCount > 0 }.count)곳")
+                    .font(.caption.weight(.medium)).foregroundStyle(FoodLogStyle.ink)
+                if !textSize.isAccessibilitySize { Spacer() }
+                if pendingCount > 0 {
+                    Button(action: onOpenCandidates) {
+                        JournalBadge(title: "확인 대기 \(pendingCount)", systemImage: "tray.full", pending: true)
+                    }.accessibilityIdentifier("대기 후보 보기")
+                }
+            }.padding(.horizontal, 12).padding(.vertical, 6)
+                .background(FoodLogStyle.page.opacity(0.96), in: RoundedRectangle(cornerRadius: 16))
+        }
+    }
+
+    private func map(topInset: CGFloat) -> some View {
+        NaverDiaryMap(camera: $camera, groups: pinGroups, topContentInset: topInset,
+                      userCoordinate: location.authorized ? location.coordinate : nil,
+                      onSelect: { selectedID = $0 }, onUserMove: { location.cancel() })
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 if places.isEmpty {
-                    Text("다녀온 곳을 나만의 지도로")
+                    Text("아직 기록한 맛집이 없어요")
                         .font(.headline).foregroundStyle(FoodLogStyle.ink)
-                    Text("첫 방문을 기록하면 가게가 지도에 표시돼요. 현재 위치를 사용하면 내 주변으로 이동해요.")
+                    Text("가게를 등록하고 위치를 정하면 지도에서 볼 수 있어요. 다녀온 뒤 방문 기록을 남겨 보세요.")
                         .font(.caption).foregroundStyle(.secondary)
                 } else if unmappedCount > 0 {
                     Button { mode = .list } label: {
@@ -131,14 +180,15 @@ struct VisitedPlacesHomeView: View {
                     }.accessibilityIdentifier("위치 없는 가게 보기")
                 }
                 if let message = location.message { Text(message).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("지도 위치 안내") }
-                HStack {
+                HStack(spacing: 12) {
                     Button { location.locate(requestPermission: true) } label: {
-                        Label(location.isLoading ? "위치 확인 중" : "현재 위치", systemImage: "location.fill")
-                    }.disabled(location.isLoading).accessibilityIdentifier("현재 위치")
-                    Spacer()
-                    Button { camera = savedPlacesCamera } label: {
-                        Label("전체 가게", systemImage: "viewfinder")
-                    }.disabled(mapped.isEmpty)
+                        Image(systemName: location.isLoading ? "hourglass" : "location.fill").frame(width: 44, height: 44)
+                    }.background(FoodLogStyle.page, in: Circle()).disabled(location.isLoading).accessibilityLabel("현재 위치").accessibilityIdentifier("현재 위치")
+                    Button { location.cancel(); camera = savedPlacesCamera } label: {
+                        Image(systemName: "viewfinder").frame(width: 44, height: 44)
+                    }.background(FoodLogStyle.page, in: Circle()).disabled(mapped.isEmpty).accessibilityLabel("전체 가게")
+                    Spacer(minLength: 0)
+                    newVisitButton
                 }.font(.subheadline.weight(.medium))
             }
             .padding(16).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
@@ -146,33 +196,51 @@ struct VisitedPlacesHomeView: View {
         }
     }
 
+    private var newVisitButton: some View {
+        Button { adding = true } label: {
+            Label("방문 기록", systemImage: "plus").font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 16).frame(minHeight: 44)
+                .foregroundStyle(.white).background(FoodLogStyle.action, in: Capsule())
+        }.accessibilityLabel("방문 기록 추가")
+    }
+
     private var placeList: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
-                JournalSectionHeading(title: "다녀온 곳", detail: "최근 방문순")
+                JournalSectionHeading(title: "다녀온 곳과 저장한 가게", detail: "최근 방문순")
                 if places.isEmpty {
-                    JournalEmptyView(title: "첫 방문을 기록해 보세요", message: "직접 확인한 방문만 모아요. 저장만 한 가게는 가게 탭에서 확인할 수 있어요.", systemImage: "map")
+                    JournalEmptyView(title: "기억하고 싶은 가게부터", message: "검색으로 가게를 확인하고 나만의 기록을 남겨 보세요.", systemImage: "map")
                 }
                 ForEach(places) { place in
                     Button { selectedID = place.id } label: {
                         VStack(alignment: .leading, spacing: 12) {
-                            HStack(alignment: .top) {
+                            headerLayout {
                                 Text(place.restaurant.name).font(.title3.weight(.semibold)).foregroundStyle(FoodLogStyle.ink)
-                                Spacer()
-                                Text("\(place.visitCount)회 방문").font(.caption.weight(.medium)).foregroundStyle(FoodLogStyle.forest)
+                                if !textSize.isAccessibilitySize { Spacer() }
+                                Text(place.visitCount == 0 ? "저장한 가게" : "\(place.visitCount)회 방문").font(.caption.weight(.medium)).foregroundStyle(FoodLogStyle.forest)
                             }
                             if !place.restaurant.address.isEmpty { Text(place.restaurant.address).font(.caption).foregroundStyle(.secondary) }
-                            Text(place.latestVisit.visitedAt.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
-                            if !place.latestVisit.memo.isEmpty { Text(place.latestVisit.memo).font(.subheadline).foregroundStyle(FoodLogStyle.ink).lineLimit(3) }
+                            if let latest = place.latestVisit {
+                                Text(latest.formatted(.dateTime.year().month(.abbreviated).day().hour().minute())).font(.caption).foregroundStyle(.secondary)
+                                if !latest.memo.isEmpty { Text(latest.memo).font(.subheadline).foregroundStyle(FoodLogStyle.ink).lineLimit(3) }
+                            } else { Text("아직 방문 기록이 없어요").font(.caption).foregroundStyle(.secondary) }
                             if place.coordinate == nil { JournalBadge(title: "지도 위치 없음", systemImage: "mappin.slash", pending: true) }
                             if place.includesSimulation { JournalBadge(title: "모의 기록 포함", systemImage: "testtube.2", pending: true) }
                         }.journalCard()
                     }.buttonStyle(.plain).accessibilityIdentifier("방문한 가게 \(place.restaurant.name)")
                 }
             }.frame(maxWidth: 720).padding(20).frame(maxWidth: .infinity)
-        }.accessibilityIdentifier("방문한 가게 리스트")
+        }
+        .safeAreaInset(edge: .bottom) {
+            HStack { Spacer(); newVisitButton }.padding(.horizontal, 20).padding(.vertical, 8)
+                .background(FoodLogStyle.page.opacity(0.96))
+        }
+        .accessibilityIdentifier("방문한 가게 리스트")
     }
 
+    private var headerLayout: AnyLayout {
+        textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
+    }
     private func centerOnUser() {
         guard let coordinate = location.coordinate else { return }
         camera = .region(MKCoordinateRegion(center: coordinate, span: MKCoordinateSpan(latitudeDelta: 0.015, longitudeDelta: 0.015)))
@@ -192,4 +260,9 @@ private struct RestaurantMapSheet: View {
                 }
         }
     }
+}
+
+private struct MapHeaderHeight: PreferenceKey {
+    static var defaultValue: CGFloat { 0 }
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }

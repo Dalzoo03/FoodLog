@@ -2,14 +2,14 @@ import SwiftUI
 
 // Paired semantic colors keep the journal legible in both appearances.
 enum FoodLogStyle {
-    static let action = Color(red: 0.141, green: 0.329, blue: 0.251)
-    static let forest = color(light: 0x245440, dark: 0xA6D7BB)
-    static let page = color(light: 0xF2F5F3, dark: 0x121C17)
-    static let paper = color(light: 0xFFFFFF, dark: 0x1D2A23)
-    static let sage = color(light: 0xE2EBE5, dark: 0x2C4134)
-    static let ink = color(light: 0x20352C, dark: 0xE8F1EB)
-    static let ochre = color(light: 0x87501D, dark: 0xF1C488)
-    static let pending = color(light: 0xF7EEDC, dark: 0x3F3321)
+    static let action = Color(red: 0.247, green: 0.369, blue: 0.212)
+    static let forest = color(light: 0x3F5E36, dark: 0xADD09F)
+    static let page = color(light: 0xFCF9F2, dark: 0x121411)
+    static let paper = color(light: 0xF8F3E8, dark: 0x1A1C19)
+    static let sage = color(light: 0xE1EAD9, dark: 0x304E28)
+    static let ink = color(light: 0x26241E, dark: 0xE3E3DD)
+    static let ochre = color(light: 0x80500F, dark: 0xF1C488)
+    static let pending = color(light: 0xFBF0D9, dark: 0x3F3321)
 
     private static func color(light: UInt32, dark: UInt32) -> Color {
         Color(uiColor: UIColor { traits in
@@ -57,10 +57,12 @@ struct JournalEmptyView: View {
 struct JournalSectionHeading: View {
     let title: String
     let detail: String
+    @Environment(\.dynamicTypeSize) private var textSize
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
+        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
+        layout {
             Text(title).font(.headline).foregroundStyle(FoodLogStyle.ink)
-            Spacer()
+            if !textSize.isAccessibilitySize { Spacer() }
             Text(detail).font(.caption).foregroundStyle(.secondary)
         }.padding(.top, 8)
     }

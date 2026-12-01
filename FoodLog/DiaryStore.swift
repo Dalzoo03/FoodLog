@@ -17,6 +17,17 @@ import Observation
     func sessions() throws -> [RegionSession] { try context.fetch(FetchDescriptor<RegionSession>()) }
     func attempts() throws -> [NotificationAttempt] { try context.fetch(FetchDescriptor<NotificationAttempt>()) }
 
+    func restaurant(_ id: UUID) throws -> Restaurant? {
+        var descriptor = FetchDescriptor<Restaurant>(predicate: #Predicate { $0.id == id })
+        descriptor.fetchLimit = 1
+        return try context.fetch(descriptor).first
+    }
+    private func visit(_ id: UUID) throws -> Visit? {
+        var descriptor = FetchDescriptor<Visit>(predicate: #Predicate { $0.id == id })
+        descriptor.fetchLimit = 1
+        return try context.fetch(descriptor).first
+    }
+
     private func commit<T>(_ change: () throws -> T) throws -> T {
         do {
             let result = try change()
@@ -41,7 +52,7 @@ import Observation
             parsedLat = a; parsedLon = b
         }
         return try commit {
-            let place = try restaurants().first(where: { $0.id == id }) ?? Restaurant(id: id, name: trimmed, address: address, latitude: parsedLat, longitude: parsedLon)
+            let place = try restaurant(id) ?? Restaurant(id: id, name: trimmed, address: address, latitude: parsedLat, longitude: parsedLon)
             if place.modelContext == nil { context.insert(place) }
             if place.latitude != parsedLat || place.longitude != parsedLon {
                 for session in try sessions() where session.restaurantID == id && !session.isSimulated && session.state == "open" {
@@ -70,22 +81,27 @@ import Observation
         }
     }
     private func validateVisit(restaurantID: UUID, visitedAt: Date, memo: String, now: Date) throws {
-        guard try restaurants().contains(where: { $0.id == restaurantID }) else { throw DiaryError.invalid("가게를 먼저 선택해 주세요.") }
+        guard try restaurant(restaurantID) != nil else { throw DiaryError.invalid("가게를 먼저 선택해 주세요.") }
         guard visitedAt <= now else { throw DiaryError.invalid("방문일은 현재보다 미래로 저장할 수 없어요.") }
         guard memo.count <= 2000 else { throw DiaryError.invalid("메모는 2,000자까지 입력할 수 있어요.") }
     }
-    func saveVisit(id: UUID, restaurantID: UUID, visitedAt: Date, memo: String, now: Date = .now) throws -> Visit {
+    func saveVisit(id: UUID, restaurantID: UUID, visitedAt: Date, memo: String, photos: [VisitPhotoDraft]? = nil, now: Date = .now) throws -> Visit {
         try validateVisit(restaurantID: restaurantID, visitedAt: visitedAt, memo: memo, now: now)
+        if let photos { try VisitPhotoImport.validate(photos) }
         return try commit {
-            let visit = try visits().first(where: { $0.id == id }) ?? Visit(id: id, restaurantID: restaurantID, visitedAt: visitedAt, memo: memo, source: "manual")
+            let visit = try self.visit(id) ?? Visit(id: id, restaurantID: restaurantID, visitedAt: visitedAt, memo: memo, source: "manual")
             if visit.modelContext == nil { context.insert(visit) }
             visit.restaurantID = restaurantID; visit.visitedAt = visitedAt; visit.memo = memo; visit.updatedAt = now
+            if let photos { try replacePhotos(photos, for: id) }
+            let linkedID: UUID? = id
+            let linked = FetchDescriptor<VisitCandidate>(predicate: #Predicate { $0.confirmedVisitID == linkedID })
+            for candidate in try context.fetch(linked) { candidate.selectedRestaurantID = restaurantID }
             return visit
         }
     }
     @discardableResult
     func receiveEntry(restaurantID: UUID, now: Date = .now, simulated: Bool = false) throws -> VisitCandidate? {
-        guard let place = try restaurants().first(where: { $0.id == restaurantID }),
+        guard let place = try restaurant(restaurantID),
               simulated || place.monitoringEnabled else { return nil }
         return try commit {
             expireCandidates(now: now, candidates: try candidates())
@@ -115,19 +131,21 @@ import Observation
             }
         }
     }
-    func confirm(candidateID: UUID, restaurantID: UUID, visitedAt: Date, memo: String, now: Date = .now) throws -> Visit {
+    func confirm(candidateID: UUID, restaurantID: UUID, visitedAt: Date, memo: String, photos: [VisitPhotoDraft]? = nil, now: Date = .now) throws -> Visit {
         guard let candidate = try candidates().first(where: { $0.id == candidateID }) else { throw DiaryError.invalid("이 후보는 더 이상 존재하지 않아요.") }
         if let existingID = candidate.confirmedVisitID {
-            guard let visit = try visits().first(where: { $0.id == existingID }) else { throw DiaryError.invalid("연결된 방문 기록이 삭제되었어요.") }
+            guard let visit = try self.visit(existingID) else { throw DiaryError.invalid("연결된 방문 기록이 삭제되었어요.") }
             return visit
         }
         guard candidate.status == "pending", now.timeIntervalSince(candidate.detectedAt) < CandidatePolicy.expiryInterval else {
             throw DiaryError.invalid("이미 처리했거나 보관 기간이 지난 후보예요.")
         }
         try validateVisit(restaurantID: restaurantID, visitedAt: visitedAt, memo: memo, now: now)
+        if let photos { try VisitPhotoImport.validate(photos) }
         return try commit {
             let visit = Visit(id: UUID(), restaurantID: restaurantID, visitedAt: visitedAt, memo: memo, source: candidate.isSimulated ? "simulation" : "geofence")
             context.insert(visit)
+            if let photos { try replacePhotos(photos, for: visit.id) }
             candidate.selectedRestaurantID = restaurantID; candidate.confirmedVisitID = visit.id; candidate.status = "confirmed"
             return visit
         }
@@ -152,12 +170,35 @@ import Observation
             attempt.status = errorCode == nil ? "requested" : "failed"; attempt.errorCode = errorCode
         }
     }
+    func photos(for visitID: UUID) throws -> [VisitPhoto] {
+        try context.fetch(FetchDescriptor<VisitPhoto>(predicate: #Predicate { $0.visitID == visitID }, sortBy: [SortDescriptor(\.position)]))
+    }
+    private func replacePhotos(_ drafts: [VisitPhotoDraft], for visitID: UUID) throws {
+        let existing = try photos(for: visitID)
+        let ids = Set(drafts.map(\.id))
+        for photo in existing where !ids.contains(photo.id) { context.delete(photo) }
+        for (index, draft) in drafts.enumerated() {
+            let id = draft.id
+            if try context.fetch(FetchDescriptor<VisitPhoto>(predicate: #Predicate { $0.id == id })).contains(where: { $0.visitID != visitID }) {
+                throw DiaryError.invalid("다른 방문에 연결된 사진은 다시 선택해 주세요.")
+            }
+            if let photo = existing.first(where: { $0.id == draft.id }) {
+                photo.position = index; photo.data = draft.data
+            } else { context.insert(VisitPhoto(draft: draft, visitID: visitID, position: index)) }
+        }
+    }
     func deleteVisit(_ id: UUID) throws {
-        try commit { for visit in try visits() where visit.id == id { context.delete(visit) } }
+        try commit {
+            for photo in try photos(for: id) { context.delete(photo) }
+            for visit in try visits() where visit.id == id { context.delete(visit) }
+        }
     }
     func deleteRestaurant(_ id: UUID) throws {
         try commit {
-            for item in try visits() where item.restaurantID == id { context.delete(item) }
+            for item in try visits() where item.restaurantID == id {
+                for photo in try photos(for: item.id) { context.delete(photo) }
+                context.delete(item)
+            }
             for item in try candidates() where item.proposedRestaurantID == id || item.selectedRestaurantID == id { context.delete(item) }
             for item in try sessions() where item.restaurantID == id { context.delete(item) }
             for item in try attempts() where item.restaurantID == id { context.delete(item) }

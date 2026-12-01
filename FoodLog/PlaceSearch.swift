@@ -1,0 +1,170 @@
+import SwiftUI
+import Foundation
+
+// Response-only values: never inserted into SwiftData or copied into Restaurant.
+struct SearchPlace: Decodable, Identifiable {
+    let id: String
+    let name: String
+    let address: String
+    let category: String
+    let latitude: Double
+    let longitude: Double
+    let link: String
+    var originalURL: URL? {
+        guard let url = URL(string: link), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else { return nil }
+        return url
+    }
+}
+struct PlaceSearchResponse: Decodable { let places: [SearchPlace] }
+struct PlaceSearchFailure: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
+struct PlaceSearchClient {
+    let baseURL: URL?
+    let session: URLSession
+    static let live: Self = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil; configuration.httpCookieStorage = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.timeoutIntervalForRequest = 12
+        var url = (Bundle.main.object(forInfoDictionaryKey: "FoodLogSearchBaseURL") as? String).flatMap(URL.init(string:))
+        #if DEBUG
+        url = URL(string: ProcessInfo.processInfo.environment["FOODLOG_SEARCH_BASE_URL"] ?? "http://localhost:8787")
+        #else
+        if url?.scheme != "https" { url = nil }
+        #endif
+        return Self(baseURL: url, session: URLSession(configuration: configuration))
+    }()
+    static func request(query: String, baseURL: URL?) throws -> URLRequest {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...100).contains(text.count) else { throw PlaceSearchFailure(message: "검색어를 1~100자로 입력해 주세요.") }
+        guard let baseURL else { throw PlaceSearchFailure(message: "지금은 검색을 사용할 수 없어요. 직접 기록은 계속 사용할 수 있어요.") }
+        guard baseURL.scheme == "https" || (baseURL.scheme == "http" && ["localhost", "127.0.0.1", "::1"].contains(baseURL.host ?? "")) else {
+            throw PlaceSearchFailure(message: "검색 서비스에 안전하게 연결하지 못했어요.")
+        }
+        var components = URLComponents(url: baseURL.appendingPathComponent("places"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "q", value: text)]
+        var request = URLRequest(url: components.url!, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        return request
+    }
+    func search(_ query: String) async throws -> [SearchPlace] {
+        let (data, response) = try await session.data(for: Self.request(query: query, baseURL: baseURL))
+        guard let response = response as? HTTPURLResponse, response.statusCode == 200 else {
+            throw PlaceSearchFailure(message: "검색을 완료하지 못했어요. 잠시 후 다시 시도해 주세요.")
+        }
+        return try JSONDecoder().decode(PlaceSearchResponse.self, from: data).places.filter {
+            !$0.name.isEmpty && $0.latitude.isFinite && $0.longitude.isFinite
+                && (-90...90).contains($0.latitude) && (-180...180).contains($0.longitude)
+        }
+    }
+}
+
+struct PlaceSearchView: View {
+    let onUseOwnName: ((String) -> Void)?
+    @State private var query: String
+    @State private var results: [SearchPlace] = []
+    @State private var loading = false
+    @State private var error: String?
+    @State private var searched = false
+    @State private var attempt = 0
+    @State private var selection: SearchPlace?
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    init(query: String = "", onUseOwnName: ((String) -> Void)? = nil) {
+        self.onUseOwnName = onUseOwnName
+        _query = State(initialValue: query)
+    }
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    TextField("가게명 또는 지역과 음식", text: $query)
+                        .submitLabel(.search).onSubmit { attempt += 1 }
+                        .accessibilityIdentifier("음식점 검색어")
+                    Button("검색", systemImage: "magnifyingglass") { attempt += 1 }
+                        .disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || loading)
+                } footer: { Text("예: 성수 파스타, 가게 이름과 지점명") }
+                if loading { Section { ProgressView("가게를 찾고 있어요") } }
+                if let error {
+                    Section {
+                        Text(error).foregroundStyle(.secondary)
+                        Button("다시 검색") { attempt += 1 }
+                    }
+                }
+                if !results.isEmpty {
+                    Section {
+                        ForEach(results) { place in
+                            Button { selection = place } label: {
+                                VStack(alignment: .leading, spacing: 7) {
+                                    Text(place.name).font(.headline).foregroundStyle(FoodLogStyle.ink)
+                                    Text(place.address).font(.subheadline).foregroundStyle(.secondary)
+                                    Text(place.category).font(.caption).foregroundStyle(.secondary)
+                                }.padding(.vertical, 6)
+                            }.accessibilityIdentifier("검색 결과 \(place.id)")
+                        }
+                    } header: { Text("NAVER 검색 결과") } footer: {
+                        Text("정보를 확인할 가게를 선택해 주세요. 결과는 이 화면에서 조회하며 내 기록에 자동 저장하지 않아요.")
+                    }
+                } else if searched && !loading && error == nil {
+                    Section { ContentUnavailableView("검색 결과가 없어요", systemImage: "magnifyingglass", description: Text("지역이나 지점명을 함께 입력해 보세요.")) }
+                }
+                if let onUseOwnName, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Section {
+                        Button("내가 입력한 검색어로 기록 이름 정하기") {
+                            onUseOwnName(query.trimmingCharacters(in: .whitespacesAndNewlines)); dismiss()
+                        }.accessibilityIdentifier("내 검색어 사용")
+                    } footer: { Text("검색 결과의 가게 정보는 복사하지 않아요. 기록 이름과 위치는 직접 정하고 언제든 수정할 수 있어요.") }
+                }
+            }
+            .journalForm()
+            .navigationTitle("음식점 검색").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("닫기") { dismiss() } } }
+            .task(id: "\(query)\u{0}\(attempt)\u{0}\(phase == .active)") {
+                results = []; selection = nil; error = nil; searched = false; loading = false
+                let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard phase == .active, !text.isEmpty else { return }
+                do {
+                    try await Task.sleep(for: .milliseconds(550))
+                    try Task.checkCancellation()
+                    loading = true
+                    let found = try await PlaceSearchClient.live.search(text)
+                    try Task.checkCancellation()
+                    results = found; searched = true; loading = false
+                    try await Task.sleep(for: .seconds(15 * 60))
+                    try Task.checkCancellation()
+                    results = []; selection = nil; searched = false
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    self.error = (error as? PlaceSearchFailure)?.message ?? "검색 서비스에 연결하지 못했어요. 잠시 후 다시 시도해 주세요."
+                    loading = false
+                }
+            }
+            .sheet(item: $selection) { place in
+                NavigationStack {
+                    List {
+                        Section {
+                            Text(place.name).font(.title2.bold())
+                            Text(place.category).foregroundStyle(.secondary)
+                            Text(place.address)
+                            if let url = place.originalURL { Link("업체 상세 링크 열기", destination: url) }
+                            Link("네이버 검색에서 확인", destination: naverSearchURL(place.name + " " + place.address))
+                        } header: { Text("NAVER 검색 정보") } footer: {
+                            Text("검색 결과를 일시적으로 보여드려요. 내 기록과 별도로 관리하며, 다시 조회하면 정보가 달라질 수 있어요.")
+                        }
+                    }.journalForm()
+                    .navigationTitle("가게 정보").navigationBarTitleDisplayMode(.inline)
+                    .toolbar { Button("닫기") { selection = nil } }
+                }
+            }
+        }
+    }
+}
+
+func naverSearchURL(_ query: String) -> URL {
+    var components = URLComponents(string: "https://search.naver.com/search.naver")!
+    components.queryItems = [URLQueryItem(name: "query", value: query)]
+    return components.url!
+}

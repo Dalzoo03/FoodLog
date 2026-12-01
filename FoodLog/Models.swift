@@ -91,13 +91,17 @@ enum FoodLogSchemaV1: VersionedSchema {
         [Restaurant.self, Visit.self, VisitCandidate.self, RegionSession.self, NotificationAttempt.self]
     }
 }
+enum FoodLogSchemaV2: VersionedSchema {
+    static var versionIdentifier: Schema.Version { .init(2, 0, 0) }
+    static var models: [any PersistentModel.Type] { FoodLogSchemaV1.models + [VisitPhoto.self] }
+}
 enum FoodLogMigrationPlan: SchemaMigrationPlan {
-    static var schemas: [any VersionedSchema.Type] { [FoodLogSchemaV1.self] }
-    static var stages: [MigrationStage] { [] }
+    static var schemas: [any VersionedSchema.Type] { [FoodLogSchemaV1.self, FoodLogSchemaV2.self] }
+    static var stages: [MigrationStage] { [.lightweight(fromVersion: FoodLogSchemaV1.self, toVersion: FoodLogSchemaV2.self)] }
 }
 enum FoodLogData {
     static func container(inMemory: Bool = false, url: URL? = nil) throws -> ModelContainer {
-        let schema = Schema(versionedSchema: FoodLogSchemaV1.self)
+        let schema = Schema(versionedSchema: FoodLogSchemaV2.self)
         let configuration: ModelConfiguration
         if let url {
             configuration = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
@@ -105,5 +109,14 @@ enum FoodLogData {
             configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: inMemory, cloudKitDatabase: .none)
         }
         return try ModelContainer(for: schema, migrationPlan: FoodLogMigrationPlan.self, configurations: [configuration])
+    }
+}
+
+extension Visit {
+    var recordedTimeZone: TimeZone { TimeZone(identifier: visitTimeZoneID) ?? .current }
+    func formatted(_ style: Date.FormatStyle) -> String {
+        var style = style
+        style.timeZone = recordedTimeZone
+        return visitedAt.formatted(style)
     }
 }

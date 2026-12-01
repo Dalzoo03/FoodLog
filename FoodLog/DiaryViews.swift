@@ -31,18 +31,18 @@ struct VisitRow: View {
         HStack(alignment: .top, spacing: 16) {
             if !textSize.isAccessibilitySize {
                 VStack(spacing: 4) {
-                    Text(visit.visitedAt, format: .dateTime.month(.abbreviated)).font(.caption.weight(.medium))
-                    Text(visit.visitedAt, format: .dateTime.day()).font(.system(.title2, design: .rounded, weight: .bold))
+                    Text(visit.formatted(.dateTime.month(.abbreviated))).font(.caption.weight(.medium))
+                    Text(visit.formatted(.dateTime.day())).font(.system(.title2, design: .rounded, weight: .bold))
                 }
                 .foregroundStyle(FoodLogStyle.forest).frame(minWidth: 44).padding(10)
                 .background(FoodLogStyle.sage, in: RoundedRectangle(cornerRadius: 14))
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(visit.visitedAt.formatted(date: .long, time: .omitted))
+                .accessibilityLabel(visit.formatted(.dateTime.year().month(.wide).day()))
             }
             VStack(alignment: .leading, spacing: 9) {
                 Text(name).font(.headline).foregroundStyle(FoodLogStyle.ink)
                 if !visit.memo.isEmpty { Text(visit.memo).font(.subheadline).foregroundStyle(.secondary).lineLimit(3) }
-                Text(visit.visitedAt.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+                Text(visit.formatted(.dateTime.year().month(.abbreviated).day().hour().minute())).font(.caption).foregroundStyle(.secondary)
                 if visit.source == "simulation" { JournalBadge(title: "모의 기록", systemImage: "testtube.2", pending: true) }
             }.frame(maxWidth: .infinity, alignment: .leading)
             Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary).padding(.top, 5)
@@ -95,27 +95,41 @@ struct RestaurantDetailView: View {
     @Environment(DiaryStore.self) private var store
     @Environment(GeofenceService.self) private var detection
     @Environment(\.dismiss) private var dismiss
-    @Query(sort: \Visit.visitedAt, order: .reverse) private var allVisits: [Visit]
+    @Query private var visits: [Visit]
+    @State private var searching = false
     @State private var editing = false
     @State private var adding = false
     @State private var deleting = false
-    var visits: [Visit] { allVisits.filter { $0.restaurantID == place.id } }
+    init(place: Restaurant) {
+        self.place = place
+        let id = place.id
+        _visits = Query(filter: #Predicate<Visit> { $0.restaurantID == id }, sort: \Visit.visitedAt, order: .reverse)
+    }
     var body: some View {
         List {
             Section {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(place.name).font(.system(.title, design: .rounded, weight: .bold)).foregroundStyle(FoodLogStyle.ink)
+                    Text(place.name).font(.title.bold()).foregroundStyle(FoodLogStyle.ink)
                     if visits.contains(where: { $0.source == "simulation" }) {
                         JournalBadge(title: "모의 기록 포함", systemImage: "testtube.2", pending: true)
                     }
                     if !place.address.isEmpty { Text(place.address).font(.subheadline).foregroundStyle(.secondary) }
                     if let latest = visits.first, !latest.memo.isEmpty {
+                        Text("최근 나의 기록").font(.caption.weight(.semibold)).foregroundStyle(FoodLogStyle.forest)
                         Text(latest.memo).font(.subheadline).foregroundStyle(FoodLogStyle.ink).lineLimit(3)
                     }
                 }.padding(.vertical, 12)
                 LabeledContent("확정 방문", value: "\(visits.count)회")
-                if let latest = visits.first { LabeledContent("지난 방문", value: latest.visitedAt.formatted(date: .abbreviated, time: .omitted)) }
+                if let latest = visits.first { LabeledContent("지난 방문", value: latest.formatted(.dateTime.year().month(.abbreviated).day())) }
                 Button { adding = true } label: { Label("방문 기록 추가", systemImage: "plus.circle.fill").font(.headline).padding(.vertical, 6) }
+            }
+            Section("이곳에서의 기억") {
+                if visits.isEmpty { Text("아직 확정한 방문이 없어요.").foregroundStyle(.secondary) }
+                ForEach(visits) { visit in NavigationLink { VisitDetailView(visit: visit) } label: { VisitRow(visit: visit, name: place.name) } }
+            }
+            Section("외부 가게 정보") {
+                Button("네이버 가게 정보 조회", systemImage: "magnifyingglass") { searching = true }
+                Link("네이버에서 리뷰·정보 찾아보기", destination: naverSearchURL(place.name + " " + place.address))
             }
             Section {
                 Toggle("이 가게 자동 감지", isOn: Binding(get: { place.monitoringEnabled }, set: { detection.chooseRestaurant($0 ? place.id : nil) }))
@@ -124,15 +138,12 @@ struct RestaurantDetailView: View {
             } header: { Text("방문을 기억하는 방법") } footer: {
                 Text("현재 한 곳만 선택할 수 있어요. 다른 가게를 켜면 이전 가게 감지를 끕니다. 좌표와 위치 권한이 필요해요.")
             }
-            Section("이곳에서의 기억") {
-                if visits.isEmpty { Text("아직 확정한 방문이 없어요.").foregroundStyle(.secondary) }
-                ForEach(visits) { visit in NavigationLink { VisitDetailView(visit: visit) } label: { VisitRow(visit: visit, name: place.name) } }
-            }
             Section { Button("가게 삭제", role: .destructive) { deleting = true } }
         }
         .journalForm()
         .navigationTitle("가게 이야기").navigationBarTitleDisplayMode(.inline)
         .toolbar { Button("가게 수정") { editing = true } }
+        .sheet(isPresented: $searching) { PlaceSearchView(query: place.name) }
         .sheet(isPresented: $editing) { RestaurantEditor(place: place) }
         .sheet(isPresented: $adding) { VisitEditor(restaurantID: place.id) }
         .confirmationDialog("가게와 연결된 방문 \(visits.count)개, 방문 후보를 삭제할까요?", isPresented: $deleting, titleVisibility: .visible) {
@@ -147,11 +158,17 @@ struct RestaurantDetailView: View {
 struct VisitDetailView: View {
     let visit: Visit
     @Query private var places: [Restaurant]
+    @Query private var photos: [VisitPhoto]
     @Environment(DiaryStore.self) private var store
     @Environment(GeofenceService.self) private var detection
     @Environment(\.dismiss) private var dismiss
     @State private var editing = false
     @State private var deleting = false
+    init(visit: Visit) {
+        self.visit = visit
+        let id = visit.id
+        _photos = Query(filter: #Predicate { $0.visitID == id }, sort: \VisitPhoto.position)
+    }
     var body: some View {
         List {
             Section {
@@ -159,10 +176,15 @@ struct VisitDetailView: View {
                     JournalBadge(title: "나의 식사 기록", systemImage: "book.closed")
                     Text(places.first(where: { $0.id == visit.restaurantID })?.name ?? "삭제된 가게")
                         .font(.system(.largeTitle, design: .rounded, weight: .bold)).foregroundStyle(FoodLogStyle.ink)
-                    Label(visit.visitedAt.formatted(date: .long, time: .shortened), systemImage: "calendar").font(.subheadline).foregroundStyle(.secondary)
+                    Label(visit.formatted(.dateTime.year().month(.wide).day().hour().minute()), systemImage: "calendar").font(.subheadline).foregroundStyle(.secondary)
                     if visit.source == "simulation" { JournalBadge(title: "모의 감지로 만든 테스트 기록", systemImage: "testtube.2", pending: true) }
                     else if visit.source == "geofence" { Text("방문 후보를 직접 확인한 기록").font(.caption).foregroundStyle(.secondary) }
                 }.padding(.vertical, 12)
+            }
+            if !photos.isEmpty {
+                Section("음식 사진") {
+                    VisitPhotoStrip(photos: photos.map { VisitPhotoDraft(id: $0.id, data: $0.data) })
+                }
             }
             if !visit.memo.isEmpty { Section("이날의 메모") { Text(visit.memo).font(.body).lineSpacing(6).padding(.vertical, 8).textSelection(.enabled) } }
             Section { Button("방문 기록 삭제", role: .destructive) { deleting = true } }
