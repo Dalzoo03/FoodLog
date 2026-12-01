@@ -57,16 +57,50 @@ enum VisitPhotoImport {
     }
 }
 
+struct VisitPhotoSummary {
+    let image: UIImage
+    let count: Int
+}
+
+struct VisitPhotoThumbnail: View {
+    let summary: VisitPhotoSummary
+    var size: CGFloat = 60
+    var cornerRadius: CGFloat = 14
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            Image(uiImage: summary.image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: size, height: size)
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
+            if summary.count > 1 {
+                Text("+\(summary.count - 1)")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(.black.opacity(0.68), in: Capsule())
+                    .padding(4)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 struct VisitPhotoStrip: View {
     let photos: [VisitPhotoDraft]
     var onRemove: ((UUID) -> Void)?
-    @State private var selected: VisitPhotoDraft?
+    @State private var selectedID: UUID?
+    private var selectedIndex: Int {
+        photos.firstIndex(where: { $0.id == selectedID }) ?? 0
+    }
     var body: some View {
-        ScrollView(.horizontal) {
+        ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 12) {
                 ForEach(Array(photos.enumerated()), id: \.element.id) { index, photo in
                     VStack(spacing: 6) {
-                        Button { selected = photo } label: {
+                        Button { selectedID = photo.id } label: {
                             if let image = UIImage(data: photo.data) {
                                 Image(uiImage: image).resizable().scaledToFill()
                                     .frame(width: 108, height: 108).clipped()
@@ -81,16 +115,38 @@ struct VisitPhotoStrip: View {
                 }
             }.padding(.vertical, 4)
         }
-        .sheet(item: $selected) { photo in
+        .sheet(isPresented: Binding(get: { selectedID != nil }, set: { if !$0 { selectedID = nil } })) {
             NavigationStack {
-                Group {
-                    if let image = UIImage(data: photo.data) {
-                        Image(uiImage: image).resizable().scaledToFit().accessibilityLabel("선택한 첨부 사진")
+                VStack(spacing: 12) {
+                    TabView(selection: Binding(get: { selectedID ?? photos.first?.id ?? UUID() }, set: { selectedID = $0 })) {
+                        ForEach(Array(photos.enumerated()), id: \.element.id) { index, photo in
+                            Group {
+                                if let image = UIImage(data: photo.data) {
+                                    Image(uiImage: image)
+                                        .resizable()
+                                        .scaledToFit()
+                                        .padding(.horizontal, 12)
+                                        .accessibilityLabel("선택한 첨부 사진 \(index + 1)")
+                                }
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .tag(photo.id)
+                        }
                     }
-                }.frame(maxWidth: .infinity, maxHeight: .infinity).background(FoodLogStyle.page)
-                    .navigationTitle("첨부 사진").navigationBarTitleDisplayMode(.inline)
-                    .toolbar { Button("닫기") { selected = nil } }
+                    .tabViewStyle(.page(indexDisplayMode: photos.count > 1 ? .automatic : .never))
+                    if photos.count > 1 {
+                        Text("\(selectedIndex + 1) / \(photos.count)")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.bottom, 12)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(FoodLogStyle.page)
+                .navigationTitle("첨부 사진").navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("닫기") { selectedID = nil } }
             }
         }
     }
 }
+

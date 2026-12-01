@@ -79,3 +79,56 @@ extension View {
             .background(FoodLogStyle.paper, in: RoundedRectangle(cornerRadius: 22))
     }
 }
+
+struct JournalSearchField: View {
+    let placeholder: String
+    @Binding var text: String
+    var identifier: String? = nil
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField(placeholder, text: $text)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .accessibilityIdentifier(identifier ?? placeholder)
+            if !text.isEmpty {
+                Button { text = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                        .frame(width: 32, height: 32)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("검색어 지우기")
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 44)
+        .background(FoodLogStyle.paper, in: RoundedRectangle(cornerRadius: 14))
+        .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(FoodLogStyle.sage, lineWidth: 1) }
+    }
+}
+
+struct JournalChip: View {
+    let title: String
+    let selected: Bool
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption.weight(selected ? .semibold : .medium))
+                .foregroundStyle(selected ? .white : FoodLogStyle.ink)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 36)
+                .background(selected ? FoodLogStyle.action : FoodLogStyle.paper, in: Capsule())
+                .overlay {
+                    if !selected { Capsule().strokeBorder(FoodLogStyle.sage, lineWidth: 1) }
+                }
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+

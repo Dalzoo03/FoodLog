@@ -91,23 +91,80 @@ struct CoordinatePicker: View {
     @Binding var longitude: String
     @Environment(\.dismiss) private var dismiss
     @State private var point: CLLocationCoordinate2D?
+    @State private var location = ForegroundMapLocation()
     @State private var camera: DiaryMapCamera = .region(MKCoordinateRegion(center: CLLocationCoordinate2D(latitude: 37.5665, longitude: 126.9780), span: MKCoordinateSpan(latitudeDelta: 0.05, longitudeDelta: 0.05)))
     var body: some View {
         NavigationStack {
-            VStack {
-                Text("지도를 움직인 뒤 가게 위치를 눌러 주세요.").font(.subheadline).padding(.horizontal)
-                NaverDiaryMap(camera: $camera, selectedPoint: point, onTap: { point = $0 })
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Image(systemName: "hand.tap")
+                        .foregroundStyle(FoodLogStyle.forest)
+                        .accessibilityHidden(true)
+                    Text("지도를 움직인 뒤 가게 위치를 눌러 주세요.")
+                        .font(.subheadline)
+                        .foregroundStyle(FoodLogStyle.ink)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(FoodLogStyle.paper)
+
+                ZStack(alignment: .bottomTrailing) {
+                    NaverDiaryMap(
+                        camera: $camera,
+                        userCoordinate: location.authorized ? location.coordinate : nil,
+                        selectedPoint: point,
+                        onTap: { point = $0 },
+                        onUserMove: { location.cancel() }
+                    )
                     .accessibilityLabel("가게 위치 선택 지도")
-                if let point { Text("위도 \(point.latitude, specifier: "%.5f") · 경도 \(point.longitude, specifier: "%.5f")").font(.caption) }
+
+                    Button { location.locate(requestPermission: true) } label: {
+                        Image(systemName: location.isLoading ? "hourglass" : "location.fill")
+                            .foregroundStyle(FoodLogStyle.forest)
+                            .frame(width: 44, height: 44)
+                    }
+                    .background(FoodLogStyle.page, in: Circle())
+                    .overlay { Circle().strokeBorder(FoodLogStyle.sage, lineWidth: 1) }
+                    .shadow(color: .black.opacity(0.15), radius: 6, y: 2)
+                    .disabled(location.isLoading)
+                    .padding(16)
+                    .accessibilityLabel("현재 위치로 이동")
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    if let point {
+                        Label(
+                            String(format: "선택한 위치 · 위도 %.5f · 경도 %.5f", point.latitude, point.longitude),
+                            systemImage: "mappin.circle.fill"
+                        )
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(FoodLogStyle.forest)
+                    } else {
+                        Text("지도를 탭하면 핀이 놓여요.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    if let message = location.message {
+                        Text(message)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(FoodLogStyle.paper)
             }
-            .navigationTitle("가게 위치")
+            .background(FoodLogStyle.page)
+            .navigationTitle("가게 위치").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("취소") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("이 위치 사용") {
                         guard let point else { return }
                         latitude = String(point.latitude); longitude = String(point.longitude); dismiss()
-                    }.disabled(point == nil)
+                    }.fontWeight(.semibold).disabled(point == nil)
                 }
             }
             .onAppear {
@@ -115,8 +172,15 @@ struct CoordinatePicker: View {
                     let location = CLLocationCoordinate2D(latitude: lat, longitude: lon)
                     point = location
                     camera = .region(MKCoordinateRegion(center: location, span: MKCoordinateSpan(latitudeDelta: 0.01, longitudeDelta: 0.01)))
+                } else {
+                    location.locate(requestPermission: false)
                 }
             }
+            .onChange(of: location.fixSequence) { _, _ in
+                guard let coordinate = location.coordinate else { return }
+                camera = .region(MKCoordinateRegion(center: coordinate, span: MKCoordinateSpan(latitudeDelta: 0.01, longitudeDelta: 0.01)))
+            }
+            .onDisappear { location.cancel() }
         }
     }
 }
@@ -124,6 +188,7 @@ struct CoordinatePicker: View {
 struct VisitEditor: View {
     let visit: Visit?
     let candidate: VisitCandidate?
+    let pickRestaurantImmediately: Bool
     var onSaved: (() -> Void)?
     @Environment(DiaryStore.self) private var store
     @Environment(GeofenceService.self) private var detection
@@ -134,6 +199,12 @@ struct VisitEditor: View {
     @State private var restaurantID: UUID?
     @State private var visitedAt: Date
     @State private var memo: String
+    @State private var initialRestaurantID: UUID?
+    @State private var initialVisitedAt: Date
+    @State private var initialMemo: String
+    @State private var initialPhotoIDs: [UUID] = []
+    @State private var pickingRestaurant = false
+    @State private var didAutoOpenPicker = false
     @State private var addingRestaurant = false
     @State private var error: String?
     @State private var discard = false
@@ -144,12 +215,29 @@ struct VisitEditor: View {
     @State private var photoRevision = 0
     @State private var photosLoaded = false
 
-    init(visit: Visit? = nil, restaurantID: UUID? = nil, candidate: VisitCandidate? = nil, onSaved: (() -> Void)? = nil) {
-        self.visit = visit; self.candidate = candidate; self.onSaved = onSaved
+    init(visit: Visit? = nil, restaurantID: UUID? = nil, candidate: VisitCandidate? = nil, pickRestaurantImmediately: Bool = false, onSaved: (() -> Void)? = nil) {
+        self.visit = visit; self.candidate = candidate; self.pickRestaurantImmediately = pickRestaurantImmediately; self.onSaved = onSaved
+        let startRestaurantID = visit?.restaurantID ?? restaurantID ?? candidate?.proposedRestaurantID
+        let startVisitedAt = visit?.visitedAt ?? candidate?.detectedAt ?? .now
+        let startMemo = visit?.memo ?? ""
         _id = State(initialValue: visit?.id ?? UUID())
-        _restaurantID = State(initialValue: visit?.restaurantID ?? restaurantID ?? candidate?.proposedRestaurantID)
-        _visitedAt = State(initialValue: visit?.visitedAt ?? candidate?.detectedAt ?? .now)
-        _memo = State(initialValue: visit?.memo ?? "")
+        _restaurantID = State(initialValue: startRestaurantID)
+        _visitedAt = State(initialValue: startVisitedAt)
+        _memo = State(initialValue: startMemo)
+        _initialRestaurantID = State(initialValue: startRestaurantID)
+        _initialVisitedAt = State(initialValue: startVisitedAt)
+        _initialMemo = State(initialValue: startMemo)
+    }
+    private var selectedRestaurant: Restaurant? {
+        guard let restaurantID else { return nil }
+        return places.first(where: { $0.id == restaurantID })
+    }
+    private var changed: Bool {
+        restaurantID != initialRestaurantID
+            || abs(visitedAt.timeIntervalSince(initialVisitedAt)) > 1
+            || memo != initialMemo
+            || photos.map(\.id) != initialPhotoIDs
+            || importingPhotos
     }
     private var hasNearbyManualVisit: Bool {
         candidate != nil && visits.contains { $0.restaurantID == restaurantID && $0.source == "manual" && abs($0.visitedAt.timeIntervalSince(visitedAt)) < 2 * 3600 }
@@ -162,11 +250,44 @@ struct VisitEditor: View {
                         .font(.headline).foregroundStyle(FoodLogStyle.forest)
                     Text("가게와 날짜는 필수, 나머지는 천천히 채워도 좋아요.").font(.subheadline).foregroundStyle(.secondary)
                 }
-                Section("어디에서 먹었나요?") {
-                    Picker("가게", selection: $restaurantID) {
-                        Text("가게 선택").tag(nil as UUID?)
-                        ForEach(places) { place in Text(place.name + (place.address.isEmpty ? "" : " · " + place.address)).tag(Optional(place.id)) }
+                if let candidate {
+                    Section {
+                        Text(candidate.isSimulated ? "모의 감지로 만든 기록임을 표시해 저장해요." : "가게와 실제 방문일을 확인한 뒤 저장해 주세요. 다른 가게로 바꿀 수도 있어요.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        if hasNearbyManualVisit { Label("비슷한 시각에 직접 기록한 방문이 있어요. 중복인지 확인해 주세요.", systemImage: "exclamationmark.circle").foregroundStyle(.orange) }
                     }
+                }
+                Section("어디에서 먹었나요?") {
+                    Button { pickingRestaurant = true } label: {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("가게")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                if let selectedRestaurant {
+                                    Text(selectedRestaurant.name)
+                                        .font(.body.weight(.medium))
+                                        .foregroundStyle(FoodLogStyle.ink)
+                                    if !selectedRestaurant.address.isEmpty {
+                                        Text(selectedRestaurant.address)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                } else {
+                                    Text("가게를 선택해 주세요")
+                                        .font(.body)
+                                        .foregroundStyle(FoodLogStyle.forest)
+                                }
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .accessibilityIdentifier("가게 선택")
                     Button("새 가게 등록", systemImage: "plus") { addingRestaurant = true }
                     DatePicker("방문일", selection: $visitedAt, in: ...Date.now)
                         .environment(\.timeZone, visit?.recordedTimeZone ?? .current)
@@ -187,31 +308,42 @@ struct VisitEditor: View {
                     TextEditor(text: $memo).frame(minHeight: 140).accessibilityLabel("메모").accessibilityIdentifier("메모")
                     Text("\(memo.count) / 2,000자").font(.caption).foregroundStyle(memo.count > 2000 ? Color.red : Color.secondary)
                 } header: { Text("남기고 싶은 기억 (선택)") }
-                if let candidate {
-                    Section {
-                        Text(candidate.isSimulated ? "모의 감지로 만든 기록임을 표시해 저장해요." : "가게와 실제 방문일을 확인한 뒤 저장해 주세요. 다른 가게로 바꿀 수도 있어요.")
-                        if hasNearbyManualVisit { Label("비슷한 시각에 직접 기록한 방문이 있어요. 중복인지 확인해 주세요.", systemImage: "exclamationmark.circle").foregroundStyle(.orange) }
-                    }
-                }
                 if let error { Section { Text(error).foregroundStyle(.red).accessibilityIdentifier("저장 오류") } }
             }
             .journalForm()
             .navigationBarTitleDisplayMode(.inline)
             .navigationTitle(visit == nil ? "방문 기록 추가" : "기록 수정")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("취소") { discard = true } }
-                ToolbarItem(placement: .confirmationAction) { Button("저장") { save() }.fontWeight(.semibold).disabled(saving || restaurantID == nil || importingPhotos || !photosLoaded) }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("취소") {
+                        if changed { discard = true } else { dismiss() }
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("저장") { save() }
+                        .fontWeight(.semibold)
+                        .disabled(saving || restaurantID == nil || importingPhotos || !photosLoaded)
+                }
             }
-            .interactiveDismissDisabled()
+            .interactiveDismissDisabled(changed)
             .confirmationDialog("작성 중인 내용을 버릴까요?", isPresented: $discard, titleVisibility: .visible) {
                 Button("작성 내용 버리기", role: .destructive) { dismiss() }
-            } message: { Text("방문 후보는 확인 대기에 그대로 남아요.") }
+            } message: {
+                Text(candidate == nil ? "저장하지 않은 내용은 복구되지 않아요." : "방문 후보는 확인 대기에 그대로 남아요.")
+            }
             .onAppear {
-                guard !photosLoaded else { return }
-                do {
-                    photos = try visit.map { try store.photos(for: $0.id).map { VisitPhotoDraft(id: $0.id, data: $0.data) } } ?? []
-                    photosLoaded = true
-                } catch { self.error = "기존 사진을 불러오지 못했어요. 취소 후 다시 열어 주세요." }
+                if !photosLoaded {
+                    do {
+                        let loaded = try visit.map { try store.photos(for: $0.id).map { VisitPhotoDraft(id: $0.id, data: $0.data) } } ?? []
+                        photos = loaded
+                        initialPhotoIDs = loaded.map(\.id)
+                        photosLoaded = true
+                    } catch { self.error = "기존 사진을 불러오지 못했어요. 취소 후 다시 열어 주세요." }
+                }
+                if pickRestaurantImmediately && !didAutoOpenPicker {
+                    didAutoOpenPicker = true
+                    pickingRestaurant = true
+                }
             }
             .onChange(of: selectedPhotos) { _, items in
                 if !items.isEmpty { importingPhotos = true; photoRevision += 1 }
@@ -239,6 +371,12 @@ struct VisitEditor: View {
                 selectedPhotos = []
                 if failed { error = "일부 사진을 불러오지 못했어요. 30MB 이하의 다른 사진을 선택해 주세요." }
             }
+            .sheet(isPresented: $pickingRestaurant) {
+                RestaurantPickerSheet(places: places, selectedID: $restaurantID, onCreateNew: {
+                    pickingRestaurant = false
+                    addingRestaurant = true
+                })
+            }
             .sheet(isPresented: $addingRestaurant) { RestaurantEditor(onSaved: { restaurantID = $0 }) }
         }
     }
@@ -255,5 +393,79 @@ struct VisitEditor: View {
             dismiss()
             onSaved?()
         } catch { self.error = error.localizedDescription; saving = false }
+    }
+}
+
+private struct RestaurantPickerSheet: View {
+    let places: [Restaurant]
+    @Binding var selectedID: UUID?
+    let onCreateNew: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+
+    private var filtered: [Restaurant] {
+        let keyword = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !keyword.isEmpty else { return places }
+        return places.filter {
+            $0.name.localizedCaseInsensitiveContains(keyword)
+                || $0.address.localizedCaseInsensitiveContains(keyword)
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                JournalSearchField(placeholder: "저장한 가게 이름·주소 검색", text: $query, identifier: "가게 선택 검색")
+                    .padding(.horizontal, 16)
+                    .padding(.top, 12)
+                    .padding(.bottom, 8)
+                List {
+                    Section {
+                        Button("새 가게 등록", systemImage: "plus.circle.fill") { onCreateNew() }
+                            .foregroundStyle(FoodLogStyle.forest)
+                    }
+                    Section("저장한 가게 (\(filtered.count)곳)") {
+                        if filtered.isEmpty {
+                            Text(places.isEmpty ? "등록된 가게가 없어요. 위 버튼으로 새 가게를 추가해 보세요." : "검색어와 일치하는 가게가 없어요.")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ForEach(filtered) { place in
+                                Button {
+                                    selectedID = place.id
+                                    dismiss()
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text(place.name)
+                                                .font(.body.weight(.medium))
+                                                .foregroundStyle(FoodLogStyle.ink)
+                                            if !place.address.isEmpty {
+                                                Text(place.address)
+                                                    .font(.caption)
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                        }
+                                        Spacer()
+                                        if place.id == selectedID {
+                                            Image(systemName: "checkmark")
+                                                .font(.body.weight(.semibold))
+                                                .foregroundStyle(FoodLogStyle.forest)
+                                        }
+                                    }
+                                    .padding(.vertical, 2)
+                                }
+                            }
+                        }
+                    }
+                }
+                .journalForm()
+            }
+            .background(FoodLogStyle.page)
+            .navigationTitle("가게 선택").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("닫기") { dismiss() } }
+            }
+        }
     }
 }

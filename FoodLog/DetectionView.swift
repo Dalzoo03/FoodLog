@@ -28,6 +28,25 @@ struct DetectionView: View {
         @unknown default: return "알 수 없음"
         }
     }
+    private var locationReady: Bool { detection.locationStatus == .authorizedAlways }
+    private var notificationReady: Bool {
+        [.authorized, .provisional, .ephemeral].contains(detection.notificationStatus)
+    }
+    private var monitoredPlace: Restaurant? {
+        places.first(where: \.monitoringEnabled)
+    }
+    private func permissionRow(title: String, value: String, ready: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: ready ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                .foregroundStyle(ready ? FoodLogStyle.forest : FoodLogStyle.ochre)
+                .accessibilityHidden(true)
+            LabeledContent(title) {
+                Text(value)
+                    .foregroundStyle(ready ? FoodLogStyle.forest : .secondary)
+                    .multilineTextAlignment(.trailing)
+            }
+        }
+    }
     var body: some View {
         NavigationStack {
             Form {
@@ -41,20 +60,27 @@ struct DetectionView: View {
                     Text("개발 초기 버전 · 가게 1곳 · 반경 최대 150m").font(.caption).foregroundStyle(.secondary)
                 }
                 Section("권한") {
-                    LabeledContent("위치", value: locationLabel)
-                    LabeledContent("정확한 위치", value: detection.fullAccuracy ? "켜짐" : "꺼짐 또는 미허용")
-                    LabeledContent("알림", value: notificationLabel)
+                    permissionRow(title: "위치", value: locationLabel, ready: locationReady)
+                    permissionRow(title: "정확한 위치", value: detection.fullAccuracy ? "켜짐" : "꺼짐 또는 미허용", ready: detection.fullAccuracy)
+                    permissionRow(title: "알림", value: notificationLabel, ready: notificationReady)
                     if detection.locationStatus == .notDetermined { Button("1. 앱 사용 중 위치 허용") { detection.requestLocation() } }
                     if detection.locationStatus == .authorizedWhenInUse { Button("2. 백그라운드 감지를 위해 항상 허용 요청") { detection.requestAlways() } }
                     if detection.notificationStatus == .notDetermined { Button("기록 알림 허용") { Task { await detection.requestNotifications() } } }
                     Button("아이폰 설정 열기", systemImage: "gearshape") { if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) } }
                 }
                 Section {
-                    Picker("감지 희망 가게", selection: Binding(get: { places.first(where: \.monitoringEnabled)?.id }, set: { detection.chooseRestaurant($0) })) {
+                    Picker("감지 희망 가게", selection: Binding(get: { monitoredPlace?.id }, set: { detection.chooseRestaurant($0) })) {
                         Text("자동 감지 끄기").tag(nil as UUID?)
                         ForEach(places.filter { $0.latitude != nil && $0.longitude != nil }) { Text($0.name).tag(Optional($0.id)) }
                     }
-                    Text(detection.monitoringStatus)
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: monitoredPlace == nil ? "pause.circle" : (locationReady && detection.fullAccuracy ? "antenna.radiowaves.left.and.right" : "clock"))
+                            .foregroundStyle(monitoredPlace == nil ? Color.secondary : (locationReady && detection.fullAccuracy ? FoodLogStyle.forest : FoodLogStyle.ochre))
+                            .accessibilityHidden(true)
+                        Text(detection.monitoringStatus)
+                            .font(.subheadline)
+                            .foregroundStyle(monitoredPlace == nil ? Color.secondary : FoodLogStyle.ink)
+                    }
                     Button("실제 상태 다시 확인", systemImage: "arrow.clockwise") { detection.refresh() }
                 } header: { Text("감지 대상") } footer: {
                     Text("가게 화면에서 좌표를 먼저 지정해 주세요. 구역 안에서 처음 켜면 후보를 만들지 않아요. 시스템 등록 성공만으로 실제 감지 성공을 뜻하지 않아요.")

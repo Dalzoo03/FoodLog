@@ -21,10 +21,15 @@ private struct VisitedPlacesContent: View {
     let pinGroups: [MapPinGroup]
     let pendingCount: Int
     let onOpenCandidates: () -> Void
+    @Environment(DiaryStore.self) private var store
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var mode = HomeMode.map
+    @State private var listQuery = ""
+    @State private var listFilter = ListFilter.all
+    @State private var listSort = ListSort.recent
+    @State private var photoSummaries: [UUID: VisitPhotoSummary] = [:]
     @State private var camera: DiaryMapCamera = .automatic
     @State private var location = ForegroundMapLocation()
     @State private var selectedID: UUID?
@@ -34,10 +39,50 @@ private struct VisitedPlacesContent: View {
     @State private var headerHeight: CGFloat = 150
 
     private enum HomeMode { case map, list }
+    private enum ListFilter: String, CaseIterable {
+        case all = "전체"
+        case visited = "방문한 곳"
+        case saved = "저장한 곳"
+    }
+    private enum ListSort: String, CaseIterable {
+        case recent = "최근 방문순"
+        case mostVisited = "방문 많은 순"
+        case name = "이름순"
+    }
     private var mapped: [MapPlace] { pinGroups.flatMap(\.places) }
     private var unmappedCount: Int { places.count - mapped.count }
     private var selectedPlace: Binding<MapPlace?> {
         Binding(get: { places.first { $0.id == selectedID } }, set: { selectedID = $0?.id })
+    }
+    private var filteredListPlaces: [MapPlace] {
+        let keyword = listQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = places.filter { place in
+            switch listFilter {
+            case .all: break
+            case .visited: if place.visitCount == 0 { return false }
+            case .saved: if place.visitCount > 0 { return false }
+            }
+            guard !keyword.isEmpty else { return true }
+            return place.restaurant.name.localizedCaseInsensitiveContains(keyword)
+                || place.restaurant.address.localizedCaseInsensitiveContains(keyword)
+                || (place.latestVisit?.memo.localizedCaseInsensitiveContains(keyword) ?? false)
+        }
+        switch listSort {
+        case .recent:
+            return base
+        case .mostVisited:
+            return base.sorted { lhs, rhs in
+                if lhs.visitCount != rhs.visitCount { return lhs.visitCount > rhs.visitCount }
+                return lhs.restaurant.name.localizedStandardCompare(rhs.restaurant.name) == .orderedAscending
+            }
+        case .name:
+            return base.sorted { lhs, rhs in
+                lhs.restaurant.name.localizedStandardCompare(rhs.restaurant.name) == .orderedAscending
+            }
+        }
+    }
+    private var hasMapBanner: Bool {
+        places.isEmpty || unmappedCount > 0 || location.message != nil
     }
     private var koreaOverview: DiaryMapCamera {
         .region(MKCoordinateRegion(center: CLLocationCoordinate2D(latitude: 36.5, longitude: 127.8), span: MKCoordinateSpan(latitudeDelta: 6, longitudeDelta: 6)))
@@ -65,7 +110,7 @@ private struct VisitedPlacesContent: View {
                     }.onPreferenceChange(MapHeaderHeight.self) { headerHeight = $0 }
                 } else {
                     VStack(spacing: 0) {
-                        floatingHeader.padding(16)
+                        floatingHeader.padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 8)
                         placeList
                     }
                 }
@@ -109,7 +154,7 @@ private struct VisitedPlacesContent: View {
                     Text("리스트").tag(HomeMode.list)
                 }.pickerStyle(.segmented).accessibilityIdentifier("지도 리스트 전환")
                 Button { addingRestaurant = true } label: {
-                    Image(systemName: "magnifyingglass").frame(width: 44, height: 44)
+                    Image(systemName: "plus").font(.body.weight(.semibold)).frame(width: 44, height: 44)
                 }.accessibilityLabel("가게 검색·등록")
             }
             if pendingCount > 0 {
@@ -141,7 +186,11 @@ private struct VisitedPlacesContent: View {
                 }.pickerStyle(.segmented).frame(maxWidth: 180)
                     .accessibilityIdentifier("지도 리스트 전환")
                 Button { addingRestaurant = true } label: {
-                    Image(systemName: "magnifyingglass").frame(width: 44, height: 44)
+                    Image(systemName: "plus")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(FoodLogStyle.forest)
+                        .frame(width: 44, height: 44)
+                        .background(FoodLogStyle.sage.opacity(0.65), in: Circle())
                 }.accessibilityLabel("가게 검색·등록")
             }
             .padding(10)
@@ -163,35 +212,65 @@ private struct VisitedPlacesContent: View {
     }
 
     private func map(topInset: CGFloat) -> some View {
-        NaverDiaryMap(camera: $camera, groups: pinGroups, topContentInset: topInset,
+        NaverDiaryMap(camera: $camera, groups: pinGroups, selectedRestaurantID: selectedID, topContentInset: topInset,
                       userCoordinate: location.authorized ? location.coordinate : nil,
                       onSelect: { selectedID = $0 }, onUserMove: { location.cancel() })
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
-                if places.isEmpty {
-                    Text("아직 기록한 맛집이 없어요")
-                        .font(.headline).foregroundStyle(FoodLogStyle.ink)
-                    Text("가게를 등록하고 위치를 정하면 지도에서 볼 수 있어요. 다녀온 뒤 방문 기록을 남겨 보세요.")
-                        .font(.caption).foregroundStyle(.secondary)
-                } else if unmappedCount > 0 {
-                    Button { mode = .list } label: {
-                        Label("위치 없는 \(unmappedCount)곳 · 리스트에서 보기", systemImage: "mappin.slash")
-                            .font(.caption.weight(.medium))
-                    }.accessibilityIdentifier("위치 없는 가게 보기")
+                if hasMapBanner {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if places.isEmpty {
+                            Text("아직 기록한 맛집이 없어요")
+                                .font(.headline).foregroundStyle(FoodLogStyle.ink)
+                            Text("가게를 등록하고 위치를 정하면 지도에서 볼 수 있어요. 다녀온 뒤 방문 기록을 남겨 보세요.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        } else if unmappedCount > 0 {
+                            Button { mode = .list } label: {
+                                Label("위치 없는 \(unmappedCount)곳 · 리스트에서 보기", systemImage: "mappin.slash")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(FoodLogStyle.forest)
+                            }.accessibilityIdentifier("위치 없는 가게 보기")
+                        }
+                        if let message = location.message {
+                            Text(message)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .accessibilityIdentifier("지도 위치 안내")
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+                    .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(FoodLogStyle.sage.opacity(0.8), lineWidth: 1) }
                 }
-                if let message = location.message { Text(message).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("지도 위치 안내") }
                 HStack(spacing: 12) {
                     Button { location.locate(requestPermission: true) } label: {
-                        Image(systemName: location.isLoading ? "hourglass" : "location.fill").frame(width: 44, height: 44)
-                    }.background(FoodLogStyle.page, in: Circle()).disabled(location.isLoading).accessibilityLabel("현재 위치").accessibilityIdentifier("현재 위치")
+                        Image(systemName: location.isLoading ? "hourglass" : "location.fill")
+                            .foregroundStyle(FoodLogStyle.forest)
+                            .frame(width: 44, height: 44)
+                    }
+                    .background(FoodLogStyle.page, in: Circle())
+                    .overlay { Circle().strokeBorder(FoodLogStyle.sage, lineWidth: 1) }
+                    .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+                    .disabled(location.isLoading)
+                    .accessibilityLabel("현재 위치").accessibilityIdentifier("현재 위치")
+
                     Button { location.cancel(); camera = savedPlacesCamera } label: {
-                        Image(systemName: "viewfinder").frame(width: 44, height: 44)
-                    }.background(FoodLogStyle.page, in: Circle()).disabled(mapped.isEmpty).accessibilityLabel("전체 가게")
+                        Image(systemName: "viewfinder")
+                            .foregroundStyle(mapped.isEmpty ? Color.secondary : FoodLogStyle.forest)
+                            .frame(width: 44, height: 44)
+                    }
+                    .background(FoodLogStyle.page, in: Circle())
+                    .overlay { Circle().strokeBorder(FoodLogStyle.sage, lineWidth: 1) }
+                    .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+                    .disabled(mapped.isEmpty)
+                    .accessibilityLabel("전체 가게")
+
                     Spacer(minLength: 0)
                     newVisitButton
+                        .shadow(color: .black.opacity(0.16), radius: 8, y: 3)
                 }.font(.subheadline.weight(.medium))
             }
-            .padding(16).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
             .padding(.horizontal, 16).padding(.vertical, 12)
         }
     }
@@ -207,25 +286,83 @@ private struct VisitedPlacesContent: View {
     private var placeList: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
-                JournalSectionHeading(title: "다녀온 곳과 저장한 가게", detail: "최근 방문순")
+                if !places.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        JournalSearchField(placeholder: "가게 이름·주소·메모 검색", text: $listQuery, identifier: "내 기록 검색")
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(ListFilter.allCases, id: \.self) { filter in
+                                    JournalChip(title: filter.rawValue, selected: listFilter == filter) {
+                                        listFilter = filter
+                                    }
+                                }
+                                Menu {
+                                    ForEach(ListSort.allCases, id: \.self) { sort in
+                                        Button {
+                                            listSort = sort
+                                        } label: {
+                                            if listSort == sort {
+                                                Label(sort.rawValue, systemImage: "checkmark")
+                                            } else {
+                                                Text(sort.rawValue)
+                                            }
+                                        }
+                                    }
+                                } label: {
+                                    Label(listSort.rawValue, systemImage: "arrow.up.arrow.down")
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(FoodLogStyle.forest)
+                                        .padding(.horizontal, 12)
+                                        .frame(minHeight: 36)
+                                        .background(FoodLogStyle.sage.opacity(0.7), in: Capsule())
+                                }
+                                .accessibilityLabel("정렬 방식")
+                            }
+                        }
+                    }
+                }
+                JournalSectionHeading(title: "다녀온 곳과 저장한 가게", detail: listSort.rawValue)
                 if places.isEmpty {
                     JournalEmptyView(title: "기억하고 싶은 가게부터", message: "검색으로 가게를 확인하고 나만의 기록을 남겨 보세요.", systemImage: "map")
+                } else if filteredListPlaces.isEmpty {
+                    VStack(alignment: .leading, spacing: 12) {
+                        JournalEmptyView(title: "조건에 맞는 가게가 없어요", message: "검색어나 필터를 바꾸면 저장한 가게를 다시 볼 수 있어요.", systemImage: "magnifyingglass")
+                        Button("검색·필터 초기화") {
+                            listQuery = ""
+                            listFilter = .all
+                            listSort = .recent
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(FoodLogStyle.forest)
+                        .frame(minHeight: 44)
+                    }
                 }
-                ForEach(places) { place in
+                ForEach(filteredListPlaces) { place in
+                    let photoSummary = place.latestVisit.flatMap { photoSummaries[$0.id] }
                     Button { selectedID = place.id } label: {
-                        VStack(alignment: .leading, spacing: 12) {
-                            headerLayout {
-                                Text(place.restaurant.name).font(.title3.weight(.semibold)).foregroundStyle(FoodLogStyle.ink)
-                                if !textSize.isAccessibilitySize { Spacer() }
-                                Text(place.visitCount == 0 ? "저장한 가게" : "\(place.visitCount)회 방문").font(.caption.weight(.medium)).foregroundStyle(FoodLogStyle.forest)
+                        HStack(alignment: .top, spacing: 14) {
+                            VStack(alignment: .leading, spacing: 10) {
+                                headerLayout {
+                                    Text(place.restaurant.name).font(.title3.weight(.semibold)).foregroundStyle(FoodLogStyle.ink)
+                                    if !textSize.isAccessibilitySize { Spacer() }
+                                    Text(place.visitCount == 0 ? "저장한 가게" : "\(place.visitCount)회 방문").font(.caption.weight(.medium)).foregroundStyle(FoodLogStyle.forest)
+                                }
+                                if !place.restaurant.address.isEmpty { Text(place.restaurant.address).font(.caption).foregroundStyle(.secondary) }
+                                if let latest = place.latestVisit {
+                                    Text(latest.formatted(.dateTime.year().month(.abbreviated).day().hour().minute())).font(.caption).foregroundStyle(.secondary)
+                                    if !latest.memo.isEmpty { Text(latest.memo).font(.subheadline).foregroundStyle(FoodLogStyle.ink).lineLimit(3) }
+                                } else { Text("아직 방문 기록이 없어요").font(.caption).foregroundStyle(.secondary) }
+                                if place.coordinate == nil || place.includesSimulation {
+                                    headerLayout {
+                                        if place.coordinate == nil { JournalBadge(title: "지도 위치 없음", systemImage: "mappin.slash", pending: true) }
+                                        if place.includesSimulation { JournalBadge(title: "모의 기록 포함", systemImage: "testtube.2", pending: true) }
+                                    }
+                                }
                             }
-                            if !place.restaurant.address.isEmpty { Text(place.restaurant.address).font(.caption).foregroundStyle(.secondary) }
-                            if let latest = place.latestVisit {
-                                Text(latest.formatted(.dateTime.year().month(.abbreviated).day().hour().minute())).font(.caption).foregroundStyle(.secondary)
-                                if !latest.memo.isEmpty { Text(latest.memo).font(.subheadline).foregroundStyle(FoodLogStyle.ink).lineLimit(3) }
-                            } else { Text("아직 방문 기록이 없어요").font(.caption).foregroundStyle(.secondary) }
-                            if place.coordinate == nil { JournalBadge(title: "지도 위치 없음", systemImage: "mappin.slash", pending: true) }
-                            if place.includesSimulation { JournalBadge(title: "모의 기록 포함", systemImage: "testtube.2", pending: true) }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            if let photoSummary, !textSize.isAccessibilitySize {
+                                VisitPhotoThumbnail(summary: photoSummary, size: 68, cornerRadius: 14)
+                            }
                         }.journalCard()
                     }.buttonStyle(.plain).accessibilityIdentifier("방문한 가게 \(place.restaurant.name)")
                 }
@@ -234,6 +371,16 @@ private struct VisitedPlacesContent: View {
         .safeAreaInset(edge: .bottom) {
             HStack { Spacer(); newVisitButton }.padding(.horizontal, 20).padding(.vertical, 8)
                 .background(FoodLogStyle.page.opacity(0.96))
+        }
+        .task(id: places.compactMap(\.latestVisit).map { "\($0.id):\($0.updatedAt.timeIntervalSince1970)" }) {
+            var loaded: [UUID: VisitPhotoSummary] = [:]
+            for visit in places.compactMap(\.latestVisit) {
+                guard let items = try? store.photos(for: visit.id),
+                      let first = items.first,
+                      let image = UIImage(data: first.data) else { continue }
+                loaded[visit.id] = VisitPhotoSummary(image: image, count: items.count)
+            }
+            photoSummaries = loaded
         }
         .accessibilityIdentifier("방문한 가게 리스트")
     }

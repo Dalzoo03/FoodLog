@@ -26,9 +26,10 @@ struct DiaryRootView: View {
 struct VisitRow: View {
     let visit: Visit
     let name: String
+    var photoSummary: VisitPhotoSummary? = nil
     @Environment(\.dynamicTypeSize) private var textSize
     var body: some View {
-        HStack(alignment: .top, spacing: 16) {
+        HStack(alignment: .top, spacing: 14) {
             if !textSize.isAccessibilitySize {
                 VStack(spacing: 4) {
                     Text(visit.formatted(.dateTime.month(.abbreviated))).font(.caption.weight(.medium))
@@ -39,12 +40,20 @@ struct VisitRow: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(visit.formatted(.dateTime.year().month(.wide).day()))
             }
-            VStack(alignment: .leading, spacing: 9) {
+            VStack(alignment: .leading, spacing: 8) {
                 Text(name).font(.headline).foregroundStyle(FoodLogStyle.ink)
                 if !visit.memo.isEmpty { Text(visit.memo).font(.subheadline).foregroundStyle(.secondary).lineLimit(3) }
-                Text(visit.formatted(.dateTime.year().month(.abbreviated).day().hour().minute())).font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    Text(visit.formatted(.dateTime.year().month(.abbreviated).day().hour().minute())).font(.caption).foregroundStyle(.secondary)
+                    if let photoSummary, textSize.isAccessibilitySize {
+                        Label("사진 \(photoSummary.count)장", systemImage: "photo").font(.caption).foregroundStyle(FoodLogStyle.forest)
+                    }
+                }
                 if visit.source == "simulation" { JournalBadge(title: "모의 기록", systemImage: "testtube.2", pending: true) }
             }.frame(maxWidth: .infinity, alignment: .leading)
+            if let photoSummary, !textSize.isAccessibilitySize {
+                VisitPhotoThumbnail(summary: photoSummary, size: 54, cornerRadius: 12)
+            }
             Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary).padding(.top, 5)
         }.padding(.vertical, 2)
     }
@@ -52,30 +61,115 @@ struct VisitRow: View {
 
 struct RestaurantListView: View {
     @Query(sort: \Restaurant.name) private var places: [Restaurant]
+    @Query private var visits: [Visit]
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var adding = false
+    @State private var query = ""
+    @State private var sortOrder = SortOrder.name
+
+    private enum SortOrder: String, CaseIterable {
+        case name = "이름순"
+        case mostVisited = "방문 많은 순"
+        case newest = "최근 등록순"
+    }
+
+    private var visitCounts: [UUID: Int] {
+        var counts: [UUID: Int] = [:]
+        for visit in visits { counts[visit.restaurantID, default: 0] += 1 }
+        return counts
+    }
+
+    private var filteredPlaces: [Restaurant] {
+        let keyword = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matching = keyword.isEmpty ? places : places.filter {
+            $0.name.localizedCaseInsensitiveContains(keyword)
+                || $0.address.localizedCaseInsensitiveContains(keyword)
+        }
+        switch sortOrder {
+        case .name:
+            return matching
+        case .mostVisited:
+            let counts = visitCounts
+            return matching.sorted { lhs, rhs in
+                let left = counts[lhs.id, default: 0]
+                let right = counts[rhs.id, default: 0]
+                if left != right { return left > right }
+                return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+            }
+        case .newest:
+            return matching.sorted { lhs, rhs in
+                if lhs.createdAt != rhs.createdAt { return lhs.createdAt > rhs.createdAt }
+                return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+            }
+        }
+    }
+
+    private var rowHeaderLayout: AnyLayout {
+        textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
+    }
+
     var body: some View {
+        let counts = visitCounts
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
                     Text("다시 찾고 싶은 곳들")
                         .font(.system(.title, design: .rounded, weight: .bold)).foregroundStyle(FoodLogStyle.ink)
                     Text("한 번의 방문이 나만의 가게 목록으로.").font(.subheadline).foregroundStyle(.secondary)
-                    JournalSectionHeading(title: "저장한 가게", detail: "\(places.count)곳")
+                    if !places.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            JournalSearchField(placeholder: "가게 이름·주소 검색", text: $query, identifier: "가게 목록 검색")
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach(SortOrder.allCases, id: \.self) { order in
+                                        JournalChip(title: order.rawValue, selected: sortOrder == order) {
+                                            sortOrder = order
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    JournalSectionHeading(title: "저장한 가게", detail: "\(filteredPlaces.count)곳")
                     if places.isEmpty {
                         JournalEmptyView(title: "기억하고 싶은 가게부터", message: "이름만으로 등록할 수 있어요. 자동 감지를 켤 때 가게 위치를 추가해 주세요.", systemImage: "fork.knife")
+                    } else if filteredPlaces.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            JournalEmptyView(title: "검색한 가게를 찾지 못했어요", message: "다른 이름이나 주소로 찾아보거나 새 가게를 등록해 보세요.", systemImage: "magnifyingglass")
+                            Button("검색 초기화") { query = "" }
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(FoodLogStyle.forest)
+                                .frame(minHeight: 44)
+                        }
                     } else {
-                        ForEach(places) { place in
+                        ForEach(filteredPlaces) { place in
+                            let count = counts[place.id, default: 0]
+                            let missingLocation = place.latitude == nil || place.longitude == nil
                             NavigationLink { RestaurantDetailView(place: place) } label: {
-                                HStack(alignment: .top, spacing: 16) {
-                                    Image(systemName: "storefront")
-                                        .font(.title2.weight(.light)).foregroundStyle(FoodLogStyle.forest)
-                                        .frame(width: 48, height: 54).background(FoodLogStyle.sage, in: RoundedRectangle(cornerRadius: 14))
+                                HStack(alignment: .top, spacing: 14) {
+                                    if !textSize.isAccessibilitySize {
+                                        Image(systemName: count > 0 ? "fork.knife" : "bookmark")
+                                            .font(.title3.weight(.medium)).foregroundStyle(FoodLogStyle.forest)
+                                            .frame(width: 48, height: 52).background(FoodLogStyle.sage, in: RoundedRectangle(cornerRadius: 14))
+                                            .accessibilityHidden(true)
+                                    }
                                     VStack(alignment: .leading, spacing: 8) {
-                                        Text(place.name).font(.headline).foregroundStyle(FoodLogStyle.ink)
+                                        rowHeaderLayout {
+                                            Text(place.name).font(.headline).foregroundStyle(FoodLogStyle.ink)
+                                            if !textSize.isAccessibilitySize { Spacer() }
+                                            Text(count == 0 ? "방문 전" : "\(count)회 방문")
+                                                .font(.caption.weight(.medium))
+                                                .foregroundStyle(count == 0 ? Color.secondary : FoodLogStyle.forest)
+                                        }
                                         Text(place.address.isEmpty ? "주소 미등록" : place.address).font(.subheadline).foregroundStyle(.secondary)
-                                        if place.monitoringEnabled { JournalBadge(title: "감지 희망 가게", systemImage: "location") }
+                                        if place.monitoringEnabled || missingLocation {
+                                            rowHeaderLayout {
+                                                if place.monitoringEnabled { JournalBadge(title: "감지 희망 가게", systemImage: "location") }
+                                                if missingLocation { JournalBadge(title: "지도 위치 없음", systemImage: "mappin.slash", pending: true) }
+                                            }
+                                        }
                                     }.frame(maxWidth: .infinity, alignment: .leading)
-                                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary).padding(.top, 4)
                                 }.journalCard()
                             }.buttonStyle(.plain).accessibilityIdentifier(place.name)
                         }
@@ -96,6 +190,9 @@ struct RestaurantDetailView: View {
     @Environment(GeofenceService.self) private var detection
     @Environment(\.dismiss) private var dismiss
     @Query private var visits: [Visit]
+    @State private var photoSummaries: [UUID: VisitPhotoSummary] = [:]
+    @State private var totalPhotoCount = 0
+    @State private var otherMonitoredPlaceName: String?
     @State private var searching = false
     @State private var editing = false
     @State private var adding = false
@@ -104,6 +201,19 @@ struct RestaurantDetailView: View {
         self.place = place
         let id = place.id
         _visits = Query(filter: #Predicate<Visit> { $0.restaurantID == id }, sort: \Visit.visitedAt, order: .reverse)
+    }
+    private var hasCoordinates: Bool {
+        place.latitude != nil && place.longitude != nil
+    }
+    private var deleteDialogTitle: String {
+        if totalPhotoCount > 0 {
+            return "가게와 연결된 방문 \(visits.count)개, 사진 \(totalPhotoCount)장, 방문 후보를 삭제할까요?"
+        }
+        return "가게와 연결된 방문 \(visits.count)개, 방문 후보를 삭제할까요?"
+    }
+    private var refreshKey: String {
+        let visitsKey = visits.map { "\($0.id):\($0.updatedAt.timeIntervalSince1970)" }.joined(separator: ",")
+        return "\(visitsKey)|\(place.monitoringEnabled)|\(detection.monitoringStatus)"
     }
     var body: some View {
         List {
@@ -125,7 +235,11 @@ struct RestaurantDetailView: View {
             }
             Section("이곳에서의 기억") {
                 if visits.isEmpty { Text("아직 확정한 방문이 없어요.").foregroundStyle(.secondary) }
-                ForEach(visits) { visit in NavigationLink { VisitDetailView(visit: visit) } label: { VisitRow(visit: visit, name: place.name) } }
+                ForEach(visits) { visit in
+                    NavigationLink { VisitDetailView(visit: visit) } label: {
+                        VisitRow(visit: visit, name: place.name, photoSummary: photoSummaries[visit.id])
+                    }
+                }
             }
             Section("외부 가게 정보") {
                 Button("네이버 가게 정보 조회", systemImage: "magnifyingglass") { searching = true }
@@ -133,8 +247,21 @@ struct RestaurantDetailView: View {
             }
             Section {
                 Toggle("이 가게 자동 감지", isOn: Binding(get: { place.monitoringEnabled }, set: { detection.chooseRestaurant($0 ? place.id : nil) }))
-                    .disabled(place.latitude == nil || place.longitude == nil)
-                Text(detection.monitoringStatus).font(.caption).foregroundStyle(.secondary)
+                    .disabled(!hasCoordinates)
+                if !hasCoordinates {
+                    Text("좌표를 추가하면 자동 감지를 켤 수 있어요.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Button("가게 위치 추가하기", systemImage: "mappin.and.ellipse") { editing = true }
+                        .font(.subheadline.weight(.medium))
+                } else if place.monitoringEnabled {
+                    Text(detection.monitoringStatus).font(.caption).foregroundStyle(FoodLogStyle.forest)
+                } else if let otherName = otherMonitoredPlaceName {
+                    Text("이 가게는 자동 감지가 꺼져 있어요. 켜면 ‘\(otherName)’ 대신 이 가게를 감지해요.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("이 가게는 자동 감지가 꺼져 있어요.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             } header: { Text("방문을 기억하는 방법") } footer: {
                 Text("현재 한 곳만 선택할 수 있어요. 다른 가게를 켜면 이전 가게 감지를 끕니다. 좌표와 위치 권한이 필요해요.")
             }
@@ -143,10 +270,24 @@ struct RestaurantDetailView: View {
         .journalForm()
         .navigationTitle("가게 이야기").navigationBarTitleDisplayMode(.inline)
         .toolbar { Button("가게 수정") { editing = true } }
+        .task(id: refreshKey) {
+            var summaries: [UUID: VisitPhotoSummary] = [:]
+            var total = 0
+            for visit in visits {
+                guard let items = try? store.photos(for: visit.id) else { continue }
+                total += items.count
+                if let first = items.first, let image = UIImage(data: first.data) {
+                    summaries[visit.id] = VisitPhotoSummary(image: image, count: items.count)
+                }
+            }
+            photoSummaries = summaries
+            totalPhotoCount = total
+            otherMonitoredPlaceName = (try? store.restaurants().first(where: { $0.monitoringEnabled && $0.id != place.id })?.name)
+        }
         .sheet(isPresented: $searching) { PlaceSearchView(query: place.name) }
         .sheet(isPresented: $editing) { RestaurantEditor(place: place) }
         .sheet(isPresented: $adding) { VisitEditor(restaurantID: place.id) }
-        .confirmationDialog("가게와 연결된 방문 \(visits.count)개, 방문 후보를 삭제할까요?", isPresented: $deleting, titleVisibility: .visible) {
+        .confirmationDialog(deleteDialogTitle, isPresented: $deleting, titleVisibility: .visible) {
             Button("가게와 기록 삭제", role: .destructive) {
                 do { try store.deleteRestaurant(place.id); detection.refresh(); dismiss() }
                 catch { detection.errorMessage = "삭제하지 못했어요. 기존 기록을 유지했어요." }
@@ -193,7 +334,7 @@ struct VisitDetailView: View {
         .navigationTitle("방문 기록").navigationBarTitleDisplayMode(.inline)
         .toolbar { Button("기록 수정") { editing = true } }
         .sheet(isPresented: $editing) { VisitEditor(visit: visit) }
-        .confirmationDialog("이 방문 기록을 삭제할까요?", isPresented: $deleting, titleVisibility: .visible) {
+        .confirmationDialog(photos.isEmpty ? "이 방문 기록을 삭제할까요?" : "이 방문 기록과 첨부 사진 \(photos.count)장을 삭제할까요?", isPresented: $deleting, titleVisibility: .visible) {
             Button("방문 기록 삭제", role: .destructive) {
                 do { try store.deleteVisit(visit.id); dismiss() }
                 catch { detection.errorMessage = "기록을 삭제하지 못했어요." }
@@ -244,7 +385,14 @@ struct CandidateDetailView: View {
     @Environment(GeofenceService.self) private var detection
     @Environment(\.dismiss) private var dismiss
     @Query private var places: [Restaurant]
-    @State private var confirming = false
+    @State private var confirmMode: ConfirmMode?
+
+    private enum ConfirmMode: Identifiable {
+        case samePlace
+        case otherPlace
+        var id: Int { self == .samePlace ? 0 : 1 }
+    }
+
     var body: some View {
         List {
             Section {
@@ -259,10 +407,12 @@ struct CandidateDetailView: View {
                 Text("감지 시각은 실제 입장 시각과 다를 수 있어요.").font(.caption).foregroundStyle(.secondary)
             }
             Section {
-                Button { confirming = true } label: {
+                Button { confirmMode = .samePlace } label: {
                     Label("방문했어요 · 기록 확인", systemImage: "checkmark.circle.fill").font(.headline).padding(.vertical, 8)
                 }.disabled(candidate.status != "pending")
-                Button("다른 가게예요") { confirming = true }.disabled(candidate.status != "pending")
+                Button { confirmMode = .otherPlace } label: {
+                    Label("다른 가게예요", systemImage: "arrow.triangle.2.circlepath")
+                }.disabled(candidate.status != "pending")
                 Button("나중에 확인") { dismiss() }
             } header: { Text("다녀온 곳인가요?") }
             Section {
@@ -275,7 +425,9 @@ struct CandidateDetailView: View {
         }
         .journalForm()
         .navigationTitle("방문 확인").navigationBarTitleDisplayMode(.inline)
-        .sheet(isPresented: $confirming) { VisitEditor(candidate: candidate, onSaved: { dismiss() }) }
+        .sheet(item: $confirmMode) { mode in
+            VisitEditor(candidate: candidate, pickRestaurantImmediately: mode == .otherPlace, onSaved: { dismiss() })
+        }
     }
 }
 struct CandidateDestination: View {
