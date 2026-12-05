@@ -73,7 +73,13 @@ struct RestaurantEditor: View {
             .interactiveDismissDisabled(changed)
             .confirmationDialog("작성 중인 내용을 버릴까요?", isPresented: $discard, titleVisibility: .visible) { Button("변경 내용 버리기", role: .destructive) { dismiss() } }
             .sheet(isPresented: $selectingPoint) { CoordinatePicker(latitude: $latitude, longitude: $longitude) }
-            .sheet(isPresented: $searching) { PlaceSearchView(query: name, onUseOwnName: { name = $0 }) }
+            .sheet(isPresented: $searching) { PlaceSearchView(query: name, onUseOwnName: { name = $0 }, onSelectPublicPlace: { place in
+                // Only public-data records prefill the form; NAVER results are never copied.
+                name = place.name
+                address = place.address ?? ""
+                latitude = place.validCoordinate.map { String($0.latitude) } ?? ""
+                longitude = place.validCoordinate.map { String($0.longitude) } ?? ""
+            }) }
         }
     }
     private func save() {

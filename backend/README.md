@@ -1,4 +1,8 @@
-# FoodLog 로컬 검색 서버
+# FoodLog 백엔드
+
+새 Spring Boot 기초 구현은 [spring/README.md](spring/README.md)에 있습니다. 기존 `/places` 계약을 유지하며 공공 카탈로그·내 식당·방문 API를 제공합니다. 컴파일만 확인한 상태로 테스트는 Gemini에 인계했습니다. 아래 Python 서버는 전환 검증 전 fallback으로 유지합니다. 두 서버는 포트 8787을 공유하므로 하나만 실행하세요.
+
+# 기존 Python 로컬 검색 서버
 
 API HUB 지역 검색을 중계하는 개발용 서버입니다. Python 표준 라이브러리만 사용합니다.
 
