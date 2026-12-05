@@ -17,6 +17,15 @@ import org.springframework.transaction.annotation.Transactional;
 public class PlaceStore {
     private final JdbcTemplate db;
     public PlaceStore(JdbcTemplate db) { this.db = db; }
+    private static final String UPSERT_PUBLIC_PLACE = """
+                    INSERT INTO public_place
+                    (id, source, district_code, management_id, name, address, category, latitude, longitude,
+                     business_status, source_updated_at, imported_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+                    ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, address=EXCLUDED.address,
+                     category=EXCLUDED.category, latitude=EXCLUDED.latitude, longitude=EXCLUDED.longitude,
+                     business_status=EXCLUDED.business_status, source_updated_at=EXCLUDED.source_updated_at,
+                     imported_at=EXCLUDED.imported_at
+                    """;
 
     static void validateCoordinates(Double latitude, Double longitude) {
         if (latitude == null && longitude == null) return;
@@ -28,18 +37,17 @@ public class PlaceStore {
     @Transactional
     public int importCatalog(CatalogFile file) {
         var now = OffsetDateTime.now(ZoneOffset.UTC);
+        var rows = new ArrayList<Object[]>(file.places().size());
         for (var p : file.places()) {
             validateCoordinates(p.latitude(), p.longitude());
             var id = UUID.nameUUIDFromBytes((p.source() + "\0" + p.districtCode().strip() + "\0"
                     + p.managementId().strip()).getBytes(StandardCharsets.UTF_8));
-            db.update("""
-                    MERGE INTO public_place
-                    (id, source, district_code, management_id, name, address, category, latitude, longitude,
-                     business_status, source_updated_at, imported_at) KEY(id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
-                    """, id, p.source().name(), p.districtCode().strip(), p.managementId().strip(),
+            rows.add(new Object[]{id, p.source().name(), p.districtCode().strip(), p.managementId().strip(),
                     p.name().strip(), p.address().strip(), p.category().strip(), p.latitude(), p.longitude(),
-                    p.businessStatus().name(), p.sourceUpdatedAt().strip(), now);
+                    p.businessStatus().name(), p.sourceUpdatedAt().strip(), now});
         }
+        // One JDBC batch per file chunk instead of one round trip per row (timings: docs/decisions/0004).
+        db.batchUpdate(UPSERT_PUBLIC_PLACE, rows);
         return file.places().size();
     }
 
@@ -51,20 +59,21 @@ public class PlaceStore {
         if (!includeClosed) sql.append(" AND business_status='OPEN'");
         var tokens = java.util.Arrays.stream(query.strip().toLowerCase(java.util.Locale.ROOT).split("\\s+")).toList();
         for (String token : tokens) {
-            sql.append(" AND LOCATE(?, search_text) > 0");
-            args.add(token);
+            // LIKE '%token%' is what the pg_trgm GIN index on search_text accelerates (3+ char tokens).
+            sql.append(" AND search_text LIKE ? ESCAPE '\\'");
+            args.add("%" + token.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%");
         }
         // Relevance: more query tokens in the name first, then names starting with the first token, then shorter names.
         // Address-only matches (e.g. "성수" in 성수동) still appear, after the name matches.
         // Filter first in a subquery so the ranking expressions run only on matching rows.
         sql.append(") m ORDER BY (");
         for (int i = 0; i < tokens.size(); i++) {
-            sql.append(i == 0 ? "" : " + ").append("CASE WHEN LOCATE(?, LOWER(name)) > 0 THEN 1 ELSE 0 END");
+            sql.append(i == 0 ? "" : " + ").append("CASE WHEN strpos(lower(name), ?) > 0 THEN 1 ELSE 0 END");
             args.add(tokens.get(i));
         }
-        sql.append(") DESC, CASE WHEN LOCATE(?, LOWER(name)) = 1 THEN 0 ELSE 1 END, LENGTH(name), name, address, id LIMIT 50");
+        sql.append(") DESC, CASE WHEN strpos(lower(name), ?) = 1 THEN 0 ELSE 1 END, LENGTH(name), name, address, id LIMIT 50");
         args.add(tokens.getFirst());
-        // shortcut: full scan of a precomputed lowercase column; ~30ms in-DB for Seoul-wide data (234k rows). Nationwide needs a real text index.
+        // Trigram index lookup; 1-2 character tokens cannot use it and fall back to a scan (see docs/decisions/0004).
         return db.query(sql.toString(), (r, n) -> publicPlace(r), args.toArray());
     }
 

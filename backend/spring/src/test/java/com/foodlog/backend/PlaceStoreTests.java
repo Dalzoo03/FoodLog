@@ -12,7 +12,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import tools.jackson.databind.ObjectMapper;
 
-@SpringBootTest(properties = {"spring.datasource.url=jdbc:h2:mem:store-tests;DB_CLOSE_DELAY=-1", "foodlog.catalog-file="})
+@SpringBootTest(properties = {"spring.datasource.url=jdbc:postgresql://127.0.0.1:5432/foodlog_test", "foodlog.catalog-file="})
 class PlaceStoreTests {
     @Autowired PlaceStore store;
     @Autowired JdbcTemplate db;

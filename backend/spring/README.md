@@ -1,23 +1,24 @@
 # FoodLog Spring backend foundation
 
-Java 21 · Spring Boot 4.0.10 · Maven Wrapper · JDBC · Flyway · 파일 H2.
+Java 21 · Spring Boot 4.0.10 · Maven Wrapper · JDBC · Flyway · PostgreSQL 17 + pg_trgm (Docker). 결정 근거: [docs/decisions](../../docs/decisions/README.md).
 Python 검색 중계를 대체할 로컬 단일 사용자 백엔드다. Python과 같은 포트 8787을 사용하므로 둘 중 하나만 실행한다. iOS 코드와 SwiftData 저장소는 변경하지 않았다. 앱은 여전히 기존 검색 API만 사용하며 새 기록 API와의 동기화는 구현하지 않았다.
 
 ## 실행
 
 ```sh
 cd backend/spring
+docker compose up -d   # PostgreSQL 17 (127.0.0.1:5432, DB foodlog / 테스트 DB foodlog_test)
 export JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home
 # 다른 OS에서는 설치한 Java 21 경로로 설정한다.
 ./mvnw spring-boot:run
 ```
 
-Wrapper가 Maven을 내려받는다. 기본 바인딩은 `127.0.0.1:8787`, DB는 실행 디렉터리의 `data/foodlog.mv.db`다. 작업 디렉터리를 바꾸면 다른 DB가 열리므로 위 디렉터리에서 실행한다. Flyway가 최초 스키마를 생성한다. 기존 데이터가 있으면 삭제/초기화하지 않는다.
+Wrapper가 Maven을 내려받는다. 기본 바인딩은 `127.0.0.1:8787`, DB는 Docker의 PostgreSQL(`FOODLOG_DB_URL`로 변경 가능)이다. 테스트(`./mvnw test`)도 같은 컨테이너의 `foodlog_test` DB를 쓴다. Flyway가 최초 스키마를 생성한다. 기존 데이터가 있으면 삭제/초기화하지 않는다.
 
 선택 환경변수:
 
 - `NAVER_SEARCH_CLIENT_ID`, `NAVER_SEARCH_CLIENT_SECRET`: 두 값이 없으면 `/places`만 503. 지도 SDK 키와 별개. Python용 `.env`를 자동으로 읽지 않는다. 로컬 환경/IDE에서 설정하고 비밀을 파일·커밋·실행 로그에 남기지 않는다.
-- `FOODLOG_DB_PASSWORD`: 로컬 DB 비밀번호. 기존 DB 비밀번호와 일치해야 한다.
+- `FOODLOG_DB_PASSWORD`: 로컬 DB 비밀번호(기본 `foodlog-local`, compose와 같은 값).
 - `FOODLOG_CATALOG_FILE`: 아래 형식의 운영자 지정 JSON 파일 경로. 시작 시 트랜잭션으로 upsert, 잘못된 입력이면 시작을 실패시킨다. 없으면 기존 카탈로그를 그대로 사용한다.
 
 서버 인증·사용자별 권한은 아직 없다. 개인 기록은 단일 로컬 사용자 기준이다. 외부 Host와 Origin/Sec-Fetch-Site 요청을 차단하며 body는 64 KiB, URL은 2,000자까지 받는다. localhost 바인딩을 유지하고 포트 포워딩/인터넷 공개는 하지 않는다. 모든 응답은 `Cache-Control: no-store`, 접근 로그 및 외부 응답/검색어 로깅은 비활성화한다.
@@ -67,7 +68,7 @@ FOODLOG_CATALOG_FILE=./catalog-local/seoul ./mvnw spring-boot:run               
 
 - 폐업 반영: 영업 행과 함께 `--closed-since`(기본 3년 전) 이후 폐업한 행을 `CLOSED`로 수입한다. 이전에 `OPEN`으로 들어간 가게가 그 사이 폐업했다면 재수입으로 `CLOSED`가 된다(같은 UUID, 개인 snapshot은 그대로). 마지막 적재 후 3년 넘게 재수입하지 않으면 그 사이 폐업은 놓칠 수 있다.
 - 검색 순서: 상호에 검색어 토큰이 많이 들어간 곳 → 상호가 첫 토큰으로 시작하는 곳 → 짧은 상호 순. 주소로만 맞은 곳(예: "성수" → 성수동 가게)은 뒤로 간다.
-- 속도: 미리 계산한 소문자 `search_text` 칼럼 전체 스캔. DB 직접 실행 약 30ms(순위 계산 추가 비용 약 1ms), HTTP 응답 기준 `java -jar` 약 160ms, `./mvnw spring-boot:run`은 JIT 제한(`-XX:TieredStopAtLevel=1`) 때문에 약 360ms. 실사용 측정은 jar로 한다. 전국(수백만 행)으로 넓히려면 전문 검색 인덱스가 필요하다.
+- 속도: `search_text`의 pg_trgm GIN 인덱스. 3글자 이상 토큰은 HTTP 3~9ms, 2글자 토큰은 인덱스를 못 써 약 29ms(서울 23만 행). 근거와 측정: [0004](../../docs/decisions/0004-postgresql-pg-trgm.md).
 
 원시 CSV/서울 API JSON은 이 파일과 다른 형식이다. 원시 `X/Y`를 latitude/longitude로 옮기면 안 된다. 전국 파일 다운로드는 아직 포함하지 않았다. 수입자가 원천·라이선스·CRS·변환 결과를 확인하고 정규화 파일을 준비해야 한다. enum/숫자 범위 검사만으로 데이터의 실제 출처나 좌표 정확도가 보장되지는 않는다.
 
