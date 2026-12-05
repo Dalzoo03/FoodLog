@@ -28,8 +28,9 @@ final class PublicPlaceLiveUITests: XCTestCase {
         XCTAssertEqual(nameField.value as? String, "파리바게트 양천향교점")
         XCTAssertTrue(app.staticTexts["지도에 표시할 위치가 있어요"].exists)
         app.buttons["좌표 직접 입력"].tap()
-        XCTAssertEqual(app.textFields["위도"].value as? String, "37.5668777")
-        XCTAssertEqual(app.textFields["경도"].value as? String, "126.8412457")
+        // Catalog coordinates come from EPSG:5174 conversion; allow ~50 m around 강서로 462.
+        XCTAssertEqual(Double(app.textFields["위도"].value as? String ?? "") ?? 0, 37.5666, accuracy: 0.0005)
+        XCTAssertEqual(Double(app.textFields["경도"].value as? String ?? "") ?? 0, 126.8414, accuracy: 0.0005)
         capture("live-02-form-filled")
         app.buttons["저장"].tap()
         app.tabBars.buttons["기록"].tap()

@@ -51,7 +51,21 @@ FOODLOG_CATALOG_FILE=./examples/catalog.synthetic.json ./mvnw spring-boot:run
 | businessStatus | `OPEN` / `CLOSED` / `OTHER`. 상태코드를 원천별 확인 후 정규화 |
 | sourceUpdatedAt | 원천 수정 시각 문자열(1~40자). 수입 시각과 별개이며 정렬/갱신 충돌 판정에 사용하지 않음 |
 
-원시 CSV/서울 API JSON은 이 파일과 다른 형식이다. 원시 `X/Y`를 latitude/longitude로 옮기면 안 된다. 좌표계 추측·Python 수식 이식·전국 파일 다운로드는 이번 구현에 포함하지 않았다. 수입자가 원천·라이선스·CRS·변환 결과를 확인하고 정규화 파일을 준비해야 한다. enum/숫자 범위 검사만으로 데이터의 실제 출처나 좌표 정확도가 보장되지는 않는다.
+`FOODLOG_CATALOG_FILE`에 디렉터리를 주면 그 안의 `*.json` 조각을 이름순으로 모두 수입한다(조각마다 위 제한 적용).
+
+### 서울 전체 적재 (`tools/seoul_catalog.py`)
+
+서울 열린데이터광장 `LOCALDATA_072404`(일반음식점)·`072405`(휴게음식점)·`072218`(제과점영업)을 받아 영업/정상(`TRDSTATEGBN=01`)만 정규화한다. X/Y는 **EPSG:5174**로 보고 WGS84로 변환한다. NAVER 좌표와 표본 10건을 비교해 중앙값 약 9m, 최대 82m 차이였고 EPSG:2097은 약 250m 어긋났다(검증용 일회성 비교, 저장하지 않음). 서울 범위를 벗어난 좌표는 null로 둔다.
+
+```sh
+python3 -m venv .venv && .venv/bin/pip install pyproj
+SEOUL_OPEN_API_KEY=... .venv/bin/python tools/seoul_catalog.py --out catalog-local/seoul   # 약 3~4분
+FOODLOG_CATALOG_FILE=./catalog-local/seoul ./mvnw spring-boot:run                         # 수입 수 초
+```
+
+2026-12-05 기준 161,499곳(좌표 있음 149,576곳), 17개 조각. 검색은 미리 계산한 소문자 `search_text` 칼럼 전체 스캔으로 요청당 약 60ms다. 전국(수백만 행)으로 넓히려면 전문 검색 인덱스가 필요하다. 폐업 반영은 아직 하지 않는다: 영업 행만 수입하므로 이후 폐업한 가게는 재수입해도 `OPEN`으로 남는다.
+
+원시 CSV/서울 API JSON은 이 파일과 다른 형식이다. 원시 `X/Y`를 latitude/longitude로 옮기면 안 된다. 전국 파일 다운로드는 아직 포함하지 않았다. 수입자가 원천·라이선스·CRS·변환 결과를 확인하고 정규화 파일을 준비해야 한다. enum/숫자 범위 검사만으로 데이터의 실제 출처나 좌표 정확도가 보장되지는 않는다.
 
 수입은 행 단위 upsert이며 파일에서 빠진 원천은 삭제하지 않는다. 폐업은 `CLOSED`로 명시적으로 수입한다. 원천 수정 시각 역전 방지는 없으므로 오래된 파일로 재수입하지 않는다. 전국 원본·개인 DB는 저장소에 커밋하지 않는다.
 

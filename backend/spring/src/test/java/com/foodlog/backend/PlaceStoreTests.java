@@ -41,6 +41,18 @@ class PlaceStoreTests {
                 List.of(row("첫 식당", BusinessStatus.OPEN), bad))));
         assertTrue(store.search("식당", true).isEmpty());
     }
+    @Test void directoryImportLoadsEveryChunkAndSearchIgnoresCase(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir,
+                                                                 @Autowired jakarta.validation.Validator validator) throws Exception {
+        for (var part : List.of("part-000", "part-001")) {
+            var place = new PublicPlaceInput(Source.SEOUL_BAKERY, "d", part, "Cafe " + part, "서울 테스트로 1", "", null, null,
+                    BusinessStatus.OPEN, "2026-12-05");
+            java.nio.file.Files.writeString(dir.resolve(part + ".json"),
+                    json.writeValueAsString(new CatalogFile("EPSG:4326", List.of(place))));
+        }
+        java.nio.file.Files.writeString(dir.resolve("notes.txt"), "ignored");
+        new CatalogImporter(dir.toString(), json, validator, store).run(null);
+        assertEquals(2, store.search("CAFE 테스트로", false).size());
+    }
     @Test void unknownSelectionFieldsAreRejected() {
         assertThrows(Exception.class, () -> json.readValue(
                 "{\"publicPlaceId\":\"00000000-0000-0000-0000-000000000001\",\"name\":\"외부 결과\"}", PublicSelection.class));

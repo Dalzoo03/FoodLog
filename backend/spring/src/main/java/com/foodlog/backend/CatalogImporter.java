@@ -4,6 +4,7 @@ import static com.foodlog.backend.ApiModels.CatalogFile;
 import jakarta.validation.Validator;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
@@ -22,16 +23,28 @@ public class CatalogImporter implements ApplicationRunner {
     @Override public void run(ApplicationArguments args) {
         if (file.isBlank()) return;
         try {
-            // Only an operator-controlled, normalized public-data file can reach the catalog write path.
-            byte[] bytes;
-            try (var input = Files.newInputStream(Path.of(file))) { bytes = input.readNBytes(10_000_001); }
-            if (bytes.length > 10_000_000) throw new IllegalArgumentException();
-            var catalog = json.readValue(bytes, CatalogFile.class);
-            if (catalog == null || !validator.validate(catalog).isEmpty()) throw new IllegalArgumentException();
-            store.importCatalog(catalog);
+            // Only operator-controlled, normalized public-data files can reach the catalog write path.
+            // A directory imports each *.json chunk in name order; every chunk keeps the same file limits.
+            var path = Path.of(file);
+            List<Path> files;
+            if (Files.isDirectory(path)) {
+                try (var listing = Files.list(path)) {
+                    files = listing.filter(p -> p.getFileName().toString().endsWith(".json")).sorted().toList();
+                }
+                if (files.isEmpty()) throw new IllegalArgumentException();
+            } else files = List.of(path);
+            for (var chunk : files) importFile(chunk);
         } catch (Exception e) {
             // Fail startup without printing records, paths or database exceptions.
             throw new IllegalStateException("Public catalog import failed; check normalized input and database locally.");
         }
+    }
+    private void importFile(Path path) throws Exception {
+        byte[] bytes;
+        try (var input = Files.newInputStream(path)) { bytes = input.readNBytes(10_000_001); }
+        if (bytes.length > 10_000_000) throw new IllegalArgumentException();
+        var catalog = json.readValue(bytes, CatalogFile.class);
+        if (catalog == null || !validator.validate(catalog).isEmpty()) throw new IllegalArgumentException();
+        store.importCatalog(catalog);
     }
 }
