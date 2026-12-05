@@ -53,6 +53,15 @@ class PlaceStoreTests {
         new CatalogImporter(dir.toString(), json, validator, store).run(null);
         assertEquals(2, store.search("CAFE 테스트로", false).size());
     }
+    @Test void nameMatchesRankBeforeAddressOnlyMatches() {
+        store.importCatalog(new CatalogFile("EPSG:4326", List.of(
+                new PublicPlaceInput(Source.SEOUL_GENERAL, "d", "a", "(주) 가나다 식당", "서울 성동구 성수동 1", "", null, null, BusinessStatus.OPEN, "x"),
+                new PublicPlaceInput(Source.SEOUL_GENERAL, "d", "b", "성수 파스타 본점", "서울 성동구 아차산로 2", "", null, null, BusinessStatus.OPEN, "x"),
+                new PublicPlaceInput(Source.SEOUL_GENERAL, "d", "c", "성수", "서울 성동구 왕십리로 3", "", null, null, BusinessStatus.OPEN, "x"))));
+        assertEquals(List.of("성수", "성수 파스타 본점", "(주) 가나다 식당"),
+                store.search("성수", false).stream().map(PublicPlace::name).toList());
+        assertEquals("성수 파스타 본점", store.search("성수 파스타", false).getFirst().name());
+    }
     @Test void unknownSelectionFieldsAreRejected() {
         assertThrows(Exception.class, () -> json.readValue(
                 "{\"publicPlaceId\":\"00000000-0000-0000-0000-000000000001\",\"name\":\"외부 결과\"}", PublicSelection.class));

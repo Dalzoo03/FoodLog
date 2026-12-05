@@ -2,7 +2,8 @@
 """Build normalized FoodLog catalog files from Seoul Open API LOCALDATA datasets.
 
 Fetches 일반음식점 / 휴게음식점 / 제과점영업, keeps currently operating rows
-(TRDSTATEGBN == "01"), converts X/Y (EPSG:5174, Korean 1985 modified central belt)
+(TRDSTATEGBN == "01") plus rows closed on/after --closed-since (default: 3 years ago)
+so a re-import flips places that closed since the last load to CLOSED. Converts X/Y (EPSG:5174, Korean 1985 modified central belt)
 to WGS84, and writes chunks that satisfy the Spring importer contract
 (crs EPSG:4326, <= 10,000 rows and < 10 MB per file).
 
@@ -14,6 +15,7 @@ Then:
 The key is read from the environment only and never written or printed.
 """
 import argparse
+import datetime
 import json
 import math
 import os
@@ -56,9 +58,15 @@ def clean(value) -> str:
     return (value or "").strip()
 
 
-def normalize(row: dict, source: str) -> dict | None:
-    if clean(row.get("TRDSTATEGBN")) != "01":
-        return None
+STATUS = {"01": "OPEN", "03": "CLOSED"}  # anything else (휴업 등) -> OTHER
+
+
+def normalize(row: dict, source: str, closed_since: str = "") -> dict | None:
+    status = STATUS.get(clean(row.get("TRDSTATEGBN")), "OTHER")
+    if status != "OPEN":
+        closed_on = clean(row.get("DCBYMD")).replace("-", "")[:8]
+        if not closed_since or not closed_on or closed_on < closed_since:
+            return None
     name = clean(row.get("BPLCNM"))
     address = clean(row.get("RDNWHLADDR")) or clean(row.get("SITEWHLADDR"))
     district, management = clean(row.get("OPNSFTEAMCODE")), clean(row.get("MGTNO"))
@@ -82,20 +90,20 @@ def normalize(row: dict, source: str) -> dict | None:
         "category": clean(row.get("UPTAENM"))[:100],
         "latitude": latitude,
         "longitude": longitude,
-        "businessStatus": "OPEN",
+        "businessStatus": status,
         "sourceUpdatedAt": (clean(row.get("UPDATEDT")) or clean(row.get("LASTMODTS")) or "unknown")[:40],
     }
 
 
-def collect(key: str, service: str, source: str, workers: int) -> list[dict]:
+def collect(key: str, service: str, source: str, workers: int, closed_since: str) -> list[dict]:
     total = int(fetch_page(key, service, 1)["list_total_count"])
     starts = range(1, total + 1, PAGE)
     places, done = [], 0
     with ThreadPoolExecutor(workers) as pool:
         for body in pool.map(lambda s: fetch_page(key, service, s), starts):
-            places += [p for p in (normalize(r, source) for r in body.get("row", [])) if p]
+            places += [p for p in (normalize(r, source, closed_since) for r in body.get("row", [])) if p]
             done += 1
-            print(f"\r{service}: {done}/{len(starts)} pages, {len(places)} open", end="", file=sys.stderr)
+            print(f"\r{service}: {done}/{len(starts)} pages, {len(places)} kept", end="", file=sys.stderr)
     print(file=sys.stderr)
     return places
 
@@ -104,6 +112,9 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", default="catalog-local/seoul")
     parser.add_argument("--workers", type=int, default=4)
+    default_since = (datetime.date.today() - datetime.timedelta(days=3 * 365)).isoformat()
+    parser.add_argument("--closed-since", default=default_since,
+                        help="also import rows closed on/after this date (YYYY-MM-DD) as CLOSED; '' disables")
     args = parser.parse_args()
     key = os.environ.get("SEOUL_OPEN_API_KEY", "").strip()
     if not key:
@@ -111,7 +122,7 @@ def main() -> None:
 
     unique: dict[tuple, dict] = {}
     for service, source in DATASETS.items():
-        for place in collect(key, service, source, args.workers):
+        for place in collect(key, service, source, args.workers, args.closed_since.replace("-", "")):
             unique[(place["source"], place["districtCode"], place["managementId"])] = place
     places = sorted(unique.values(), key=lambda p: (p["source"], p["districtCode"], p["managementId"]))
 
@@ -124,7 +135,9 @@ def main() -> None:
         path.write_text(json.dumps({"crs": "EPSG:4326", "places": places[index:index + CHUNK]}, ensure_ascii=False))
         assert path.stat().st_size < 10_000_000, path
     with_coords = sum(p["latitude"] is not None for p in places)
-    print(f"wrote {len(places)} open places ({with_coords} with coordinates) "
+    opened = sum(p["businessStatus"] == "OPEN" for p in places)
+    print(f"wrote {len(places)} places ({opened} open, {len(places) - opened} closed since {args.closed_since}; "
+          f"{with_coords} with coordinates) "
           f"in {math.ceil(len(places) / CHUNK)} files to {out}", file=sys.stderr)
 
 

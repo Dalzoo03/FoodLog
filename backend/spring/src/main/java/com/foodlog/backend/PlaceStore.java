@@ -46,15 +46,25 @@ public class PlaceStore {
     public List<PublicPlace> search(String query, boolean includeClosed) {
         if (query == null || query.isBlank() || query.length() > 100)
             throw new ApiException(400, "검색어를 1~100자로 입력해 주세요.");
-        var sql = new StringBuilder("SELECT * FROM public_place WHERE 1=1");
+        var sql = new StringBuilder("SELECT * FROM (SELECT * FROM public_place WHERE 1=1");
         var args = new ArrayList<Object>();
         if (!includeClosed) sql.append(" AND business_status='OPEN'");
-        for (String token : query.strip().split("\\s+")) {
+        var tokens = java.util.Arrays.stream(query.strip().toLowerCase(java.util.Locale.ROOT).split("\\s+")).toList();
+        for (String token : tokens) {
             sql.append(" AND LOCATE(?, search_text) > 0");
-            args.add(token.toLowerCase(java.util.Locale.ROOT));
+            args.add(token);
         }
-        // shortcut: full scan of a precomputed lowercase column; ~60ms for Seoul-wide data (161k rows). Nationwide needs a real text index.
-        sql.append(" ORDER BY name, address, id LIMIT 50");
+        // Relevance: more query tokens in the name first, then names starting with the first token, then shorter names.
+        // Address-only matches (e.g. "성수" in 성수동) still appear, after the name matches.
+        // Filter first in a subquery so the ranking expressions run only on matching rows.
+        sql.append(") m ORDER BY (");
+        for (int i = 0; i < tokens.size(); i++) {
+            sql.append(i == 0 ? "" : " + ").append("CASE WHEN LOCATE(?, LOWER(name)) > 0 THEN 1 ELSE 0 END");
+            args.add(tokens.get(i));
+        }
+        sql.append(") DESC, CASE WHEN LOCATE(?, LOWER(name)) = 1 THEN 0 ELSE 1 END, LENGTH(name), name, address, id LIMIT 50");
+        args.add(tokens.getFirst());
+        // shortcut: full scan of a precomputed lowercase column; ~30ms in-DB for Seoul-wide data (234k rows). Nationwide needs a real text index.
         return db.query(sql.toString(), (r, n) -> publicPlace(r), args.toArray());
     }
 
