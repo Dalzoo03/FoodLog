@@ -1,7 +1,7 @@
 # 0003 — Import places closed in the last 3 years as CLOSED
 
 - Date: 2026-12-05
-- Status: Accepted
+- Status: Accepted — superseded by 0005 (incremental updates)
 
 ## Context
 The first Seoul load imported only operating rows. The importer upserts and never deletes, so a place imported as OPEN that later closed would stay OPEN forever.

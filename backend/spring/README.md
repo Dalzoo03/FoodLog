@@ -54,21 +54,21 @@ FOODLOG_CATALOG_FILE=./examples/catalog.synthetic.json ./mvnw spring-boot:run
 
 `FOODLOG_CATALOG_FILE`에 디렉터리를 주면 그 안의 `*.json` 조각을 이름순으로 모두 수입한다(조각마다 위 제한 적용).
 
-### 서울 전체 적재 (`tools/seoul_catalog.py`)
+### 전국 적재 (`tools/mois_catalog.py`)
 
-서울 열린데이터광장 `LOCALDATA_072404`(일반음식점)·`072405`(휴게음식점)·`072218`(제과점영업)을 받아 영업/정상(`TRDSTATEGBN=01`)만 정규화한다. X/Y는 **EPSG:5174**로 보고 WGS84로 변환한다. NAVER 좌표와 표본 10건을 비교해 중앙값 약 9m, 최대 82m 차이였고 EPSG:2097은 약 250m 어긋났다(검증용 일회성 비교, 저장하지 않음). 서울 범위를 벗어난 좌표는 null로 둔다.
+data.go.kr 행정안전부 일반음식점·휴게음식점·제과점영업 API(`https://apis.data.go.kr/1741000/<service>/info`)에서 영업 중인 곳만 받아 정규화한다. 좌표는 EPSG:5174 → WGS84. 깊은 페이지가 느려서(300페이지 27초, 3,000페이지 이후 시간 초과) 지자체 코드(230개)별로 나눠 요청한다. 근거: [0005](../../docs/decisions/0005-nationwide-mois-source.md).
 
 ```sh
 python3 -m venv .venv && .venv/bin/pip install pyproj
-SEOUL_OPEN_API_KEY=... .venv/bin/python tools/seoul_catalog.py --out catalog-local/seoul   # 약 3~4분
-FOODLOG_CATALOG_FILE=./catalog-local/seoul ./mvnw spring-boot:run                         # 수입 수 초
+DATA_GO_KR_SERVICE_KEY=... .venv/bin/python tools/mois_catalog.py --out catalog-local/mois          # 전체, 약 70분
+DATA_GO_KR_SERVICE_KEY=... .venv/bin/python tools/mois_catalog.py --since 20261205173724 --out catalog-local/mois-delta   # 이후 변경분(폐업 포함)
+FOODLOG_CATALOG_FILE=./catalog-local/mois ./mvnw spring-boot:run                                   # 수입 약 35초
 ```
 
-2026-12-05 기준 영업 161,499곳 + 최근 3년 내 폐업 72,078곳 = 233,577행(좌표 있음 217,156행), 24개 조각.
+`--since`에는 직전 전체/증분 수집을 **시작한** 시각(YYYYMMDDHHMMSS)을 준다. 2026-12-05 기준 영업 891,209곳(좌표 있음 860,439곳), 90개 조각. 서울 전용 수집(`seoul_catalog.py`)은 전국 데이터와 중복이라 폐기했다.
 
-- 폐업 반영: 영업 행과 함께 `--closed-since`(기본 3년 전) 이후 폐업한 행을 `CLOSED`로 수입한다. 이전에 `OPEN`으로 들어간 가게가 그 사이 폐업했다면 재수입으로 `CLOSED`가 된다(같은 UUID, 개인 snapshot은 그대로). 마지막 적재 후 3년 넘게 재수입하지 않으면 그 사이 폐업은 놓칠 수 있다.
-- 검색 순서: 상호에 검색어 토큰이 많이 들어간 곳 → 상호가 첫 토큰으로 시작하는 곳 → 짧은 상호 순. 주소로만 맞은 곳(예: "성수" → 성수동 가게)은 뒤로 간다.
-- 속도: `search_text`의 pg_trgm GIN 인덱스. 3글자 이상 토큰은 HTTP 3~9ms, 2글자 토큰은 인덱스를 못 써 약 29ms(서울 23만 행). 근거와 측정: [0004](../../docs/decisions/0004-postgresql-pg-trgm.md).
+- 검색 순서: 상호에 검색어 토큰이 많이 들어간 곳 → 상호가 첫 토큰으로 시작하는 곳 → 짧은 상호 순. 주소로만 맞은 곳은 뒤로 간다.
+- 속도(89만 행, HTTP): 3글자 이상 토큰 4~18ms, 2글자 토큰 85~97ms. DB 연결에 `plan_cache_mode=force_custom_plan`이 없으면 5번째 실행부터 2글자 검색이 약 0.7초로 느려진다. 근거: [0004](../../docs/decisions/0004-postgresql-pg-trgm.md).
 
 원시 CSV/서울 API JSON은 이 파일과 다른 형식이다. 원시 `X/Y`를 latitude/longitude로 옮기면 안 된다. 전국 파일 다운로드는 아직 포함하지 않았다. 수입자가 원천·라이선스·CRS·변환 결과를 확인하고 정규화 파일을 준비해야 한다. enum/숫자 범위 검사만으로 데이터의 실제 출처나 좌표 정확도가 보장되지는 않는다.
 
