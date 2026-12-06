@@ -38,7 +38,7 @@
   </tr>
 </table>
 
-### 위치 지정 · 사진 첨부 & 갤러리 · 접근성
+### 위치 지정 · 사진 첨부 & 갤러리 · 실제 API 검색
 
 <table>
   <tr>
@@ -55,13 +55,13 @@
       <sub><b>사진 전체보기</b><br />스와이프 페이지 갤러리</sub>
     </td>
     <td align="center" width="25%">
-      <img src="docs/previews/stitch/stitch-large-portrait.png" width="210" alt="큰 글씨 접근성 대응 지도" /><br />
-      <sub><b>큰 글씨 (Dynamic Type)</b><br />AX5 환경 레이아웃 분리</sub>
+      <img src="docs/previews/stitch/place-search-live.png" width="210" alt="실제 API 음식점 검색" /><br />
+      <sub><b>실제 API 음식점 검색</b><br />공공데이터(MOIS) 후보 · 네이버 참고 결과</sub>
     </td>
   </tr>
 </table>
 
-<sub>미리보기의 가게·메모·사진은 시뮬레이터 검증용 샘플 데이터입니다.</sub>
+<sub>미리보기의 가게·메모·사진은 시뮬레이터 검증용 샘플 데이터입니다. 음식점 검색 화면은 로컬 Spring 백엔드에 실제로 연결해 캡처했습니다.</sub>
 
 ---
 
@@ -78,8 +78,8 @@
 - **방문 자동 감지 실험 & 확인 대기**
   - 선택한 **1개 가게**를 대상으로 지오펜싱 진입/이탈을 실험하고, 감지된 방문은 자동 확정하지 않고 `확인 대기` 후보로 보관해 사용자가 직접 확인·수정·제외할 수 있습니다.
   - Debug 빌드에서는 위치 권한 없이 `자동 감지 → 개발용 모의 감지`로 후보 생성·확정 흐름을 시험할 수 있습니다(모의 기록 표시, 알림 미발송, Release 빌드 제외).
-- **음식점 검색 초안 (로컬 백엔드 연동)**
-  - `python3 backend/search_service.py` 실행 후 Debug 시뮬레이터의 `가게 검색·등록`에서 조회할 수 있습니다. 외부 조회 정보와 사용자가 직접 작성한 개인 기록을 분리해 보관합니다.
+- **음식점 검색 (로컬 Spring 백엔드 연동)**
+  - 전국 행정안전부(MOIS) 공공데이터 가게를 저장 가능한 후보로, 네이버 검색 결과를 임시 참고용으로 함께 보여 줍니다. 외부 조회 정보와 사용자가 직접 작성한 개인 기록은 분리해 보관합니다.
 
 ---
 
@@ -93,10 +93,12 @@
 ### 음식점 검색 서버 (선택)
 
 ```sh
-python3 backend/search_service.py
+cd backend/spring
+docker compose up -d   # PostgreSQL 17 + pg_trgm
+./mvnw spring-boot:run # http://127.0.0.1:8787
 ```
 
-인증 키 설정과 엔드포인트 안내는 [backend/README.md](backend/README.md)를 참고하세요.
+Debug 시뮬레이터의 `가게 검색·등록`에서 조회합니다. MOIS 카탈로그 수입, 네이버 검색 키(`NAVER_SEARCH_CLIENT_ID`/`NAVER_SEARCH_CLIENT_SECRET`) 설정과 엔드포인트는 [backend/spring/README.md](backend/spring/README.md)를 참고하세요.
 
 ---
 
