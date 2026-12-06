@@ -22,7 +22,10 @@ public class PlaceStore {
                     (id, source, district_code, management_id, name, address, category, latitude, longitude,
                      business_status, source_updated_at, imported_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
                     ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, address=EXCLUDED.address,
-                     category=EXCLUDED.category, latitude=EXCLUDED.latitude, longitude=EXCLUDED.longitude,
+                     category=EXCLUDED.category,
+                     -- Incremental MOIS rows often omit coordinates; keep the known pair instead of erasing it.
+                     latitude=COALESCE(EXCLUDED.latitude, public_place.latitude),
+                     longitude=COALESCE(EXCLUDED.longitude, public_place.longitude),
                      business_status=EXCLUDED.business_status, source_updated_at=EXCLUDED.source_updated_at,
                      imported_at=EXCLUDED.imported_at
                     """;

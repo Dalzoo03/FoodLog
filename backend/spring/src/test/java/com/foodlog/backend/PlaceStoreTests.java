@@ -34,6 +34,14 @@ class PlaceStoreTests {
         assertTrue(store.search("바뀐", false).isEmpty());
         assertEquals("처음 식당", store.restaurant(saved.id()).name());
     }
+    @Test void reimportWithoutCoordinatesKeepsKnownCoordinates() {
+        store.importCatalog(new CatalogFile("EPSG:4326", List.of(row("좌표 식당", BusinessStatus.OPEN))));
+        store.importCatalog(new CatalogFile("EPSG:4326", List.of(new PublicPlaceInput(Source.SEOUL_GENERAL,
+                "test-district", "test-id", "좌표 식당", "테스트구 예제길 1", "한식", null, null, BusinessStatus.CLOSED, "2026-12-06"))));
+        var place = store.search("좌표 식당", true).getFirst();
+        assertEquals(37.5, place.latitude()); assertEquals(127.0, place.longitude());
+        assertEquals(BusinessStatus.CLOSED.name(), String.valueOf(place.businessStatus()));
+    }
     @Test void invalidCoordinatesRollBackWholeImport() {
         var bad = new PublicPlaceInput(Source.SEOUL_REST, "test", "bad", "잘못된 위치", "주소", "",
                 200000.0, 450000.0, BusinessStatus.OPEN, "2026-12-03");
