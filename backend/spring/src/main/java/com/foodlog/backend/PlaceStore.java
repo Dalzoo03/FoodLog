@@ -51,6 +51,14 @@ public class PlaceStore {
         return file.places().size();
     }
 
+    /** Upserts every chunk in one transaction so a later bad chunk rolls back earlier ones. */
+    @Transactional
+    public int importCatalogs(List<CatalogFile> files) {
+        int total = 0;
+        for (var f : files) total += importCatalog(f);
+        return total;
+    }
+
     public List<PublicPlace> search(String query, boolean includeClosed) {
         if (query == null || query.isBlank() || query.length() > 100)
             throw new ApiException(400, "검색어를 1~100자로 입력해 주세요.");
@@ -128,11 +136,17 @@ public class PlaceStore {
     private static void validateOffset(int offset) {
         if (offset < 0) throw new ApiException(400, "offset은 0 이상이어야 합니다.");
     }
+    @Transactional
     public void deleteRestaurant(UUID id) {
         restaurant(id);
         if (db.queryForObject("SELECT COUNT(*) FROM visit WHERE restaurant_id=?", Long.class, id) > 0)
             throw new ApiException(409, "방문 기록을 먼저 삭제해 주세요.");
-        db.update("DELETE FROM restaurant WHERE id=?", id);
+        try {
+            db.update("DELETE FROM restaurant WHERE id=?", id);
+        } catch (org.springframework.dao.DataIntegrityViolationException e) {
+            // A visit inserted after the count check still hits the FK; report it as the same conflict.
+            throw new ApiException(409, "방문 기록을 먼저 삭제해 주세요.");
+        }
     }
     public List<Visit> visits(UUID restaurantId, int offset) {
         validateOffset(offset);

@@ -53,6 +53,25 @@ class PlaceStoreTests {
         new CatalogImporter(dir.toString(), json, validator, store).run(null);
         assertEquals(2, store.search("CAFE 테스트로", false).size());
     }
+    @Test void directoryImportRollsBackEarlierChunksWhenLaterChunkFails(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir,
+                                                                       @Autowired jakarta.validation.Validator validator) throws Exception {
+        java.nio.file.Files.writeString(dir.resolve("part-000.json"), json.writeValueAsString(new CatalogFile("EPSG:4326",
+                List.of(row("롤백 첫청크", BusinessStatus.OPEN)))));
+        var bad = new PublicPlaceInput(Source.SEOUL_REST, "d", "bad", "롤백 둘째", "주소", "", 200000.0, 450000.0,
+                BusinessStatus.OPEN, "2026-12-05");
+        java.nio.file.Files.writeString(dir.resolve("part-001.json"), json.writeValueAsString(new CatalogFile("EPSG:4326", List.of(bad))));
+        var e = assertThrows(IllegalStateException.class, () -> new CatalogImporter(dir.toString(), json, validator, store).run(null));
+        assertFalse(e.getMessage().contains(dir.toString()));
+        assertTrue(store.search("롤백", true).isEmpty());
+
+        // A Bean Validation failure in chunk #2 names the chunk and field path, and also imports nothing.
+        java.nio.file.Files.writeString(dir.resolve("part-001.json"), json.writeValueAsString(new CatalogFile("EPSG:4326",
+                List.of(new PublicPlaceInput(Source.SEOUL_REST, "d", "x", "", "주소", "", null, null, BusinessStatus.OPEN, "x")))));
+        e = assertThrows(IllegalStateException.class, () -> new CatalogImporter(dir.toString(), json, validator, store).run(null));
+        assertTrue(e.getMessage().contains("chunk #2"), e.getMessage());
+        assertTrue(e.getMessage().contains("places[0].name"), e.getMessage());
+        assertTrue(store.search("롤백", true).isEmpty());
+    }
     @Test void nameMatchesRankBeforeAddressOnlyMatches() {
         store.importCatalog(new CatalogFile("EPSG:4326", List.of(
                 new PublicPlaceInput(Source.SEOUL_GENERAL, "d", "a", "(주) 가나다 식당", "서울 성동구 성수동 1", "", null, null, BusinessStatus.OPEN, "x"),
