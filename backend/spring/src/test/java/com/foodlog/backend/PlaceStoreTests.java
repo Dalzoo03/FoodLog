@@ -102,6 +102,11 @@ class PlaceStoreTests {
         store.deleteVisit(visit.id()); store.deleteRestaurant(saved.id());
         assertTrue(store.restaurants(0).isEmpty());
     }
+    @Test void futureVisitDateIsRejected(@Autowired jakarta.validation.Validator validator) {
+        // Matches the iOS DiaryStore policy: a visit cannot be dated in the future.
+        assertFalse(validator.validate(new VisitInput(LocalDate.of(2099, 1, 1), "미래")).isEmpty());
+        assertTrue(validator.validate(new VisitInput(LocalDate.now(), "오늘")).isEmpty());
+    }
     @Test void halfCoordinateCannotBeSaved() {
         assertThrows(ApiException.class, () -> store.saveManual(new ManualRestaurant("식당", "", 37.5, null)));
     }

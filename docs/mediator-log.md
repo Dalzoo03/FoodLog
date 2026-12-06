@@ -1,7 +1,7 @@
 # FoodLog Mediator Log
 
 ## 현재 상태 확인 (2026-12-06 17:36 KST)
-- **작업 공간**: `/Users/dalzoo/orca/workspaces/FoodLog/FoodLog` (`/Users/dalzoo/Desktop/FoodLog` 경로는 존재하지 않음 확인)
+- **작업 공간**: 로컬 Orca 워크스페이스 (FoodLog 저장소 worktree)
 - **브랜치 / 커밋**: `feature/codex-backend` @ `56e16c0` (`feat(backend): load nationwide MOIS catalog and retire Seoul source`)
 - **워킹 트리**: 미커밋 변경 없음 (clean)
 - **기존 FoodLog Orca worker**: 없음 (`orca orchestration worker-list --environment local` 확인)
