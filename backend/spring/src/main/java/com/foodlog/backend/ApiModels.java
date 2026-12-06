@@ -34,7 +34,7 @@ public final class ApiModels {
                                    Double latitude, Double longitude) {}
     public record Restaurant(UUID id, String origin, UUID publicPlaceId, String name, String address,
                              Double latitude, Double longitude, OffsetDateTime createdAt) {}
-    public record VisitInput(@NotNull LocalDate visitedOn, @NotNull @Size(max = 10000) String memo) {}
+    public record VisitInput(@NotNull @PastOrPresent LocalDate visitedOn, @NotNull @Size(max = 10000) String memo) {}
     public record Visit(UUID id, UUID restaurantId, LocalDate visitedOn, String memo,
                         OffsetDateTime createdAt, OffsetDateTime updatedAt) {}
     public record SearchPlace(String id, String name, String address, String category,

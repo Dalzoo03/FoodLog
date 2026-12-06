@@ -5,9 +5,9 @@
 ![Platform](https://img.shields.io/badge/Platform-iOS%2017%2B-3F5E36?style=flat-square)
 ![Framework](https://img.shields.io/badge/UI-SwiftUI%20%2B%20SwiftData-5A7D4E?style=flat-square)
 ![Map](https://img.shields.io/badge/Map-NAVER%20Maps%20SDK%203.24.1-03C75A?style=flat-square)
-![Stage](https://img.shields.io/badge/Build-M0%2FM1%20Dev-80500F?style=flat-square)
+![Stage](https://img.shields.io/badge/Build-Dev%20%2B%20Local%20Backend-80500F?style=flat-square)
 
-> **안내**: 자동 감지 가능성과 개인 음식점 다이어리 흐름을 검증하는 **M0/M1 개발 빌드**입니다. 백업 없는 개발 초기 빌드이므로 유일한 원본 기록 보관용으로 사용하지 마세요.
+> **안내**: 개인 음식점 다이어리와 방문 자동 감지를 검증하는 **개발 빌드**입니다(로컬 Spring 백엔드 연동). 백업 기능이 없으므로 유일한 원본 기록 보관용으로 사용하지 마세요.
 
 ---
 
@@ -74,7 +74,7 @@
   - `현재 위치`는 앱 사용 중 권한으로 한 번 확인하며, 권한을 거절해도 저장된 가게 지도·리스트를 그대로 사용할 수 있습니다. `전체 가게`로 저장된 핀 전체 범위로 돌아갑니다.
 - **가게·방문 기록 & 음식 사진**
   - 가게 이름만으로 등록할 수 있고 주소로 지점을 구분합니다. 가게·방문 수정/삭제 시 확인 다이얼로그를 제공하며, 검색 가능한 가게 선택 시트를 지원합니다.
-  - 방문 기록마다 최대 **4장**의 사진을 첨부할 수 있습니다. 용량을 줄여 기기 내에 저장하고 원본 촬영 위치 정보(EXIF GPS)는 제거합니다. 목록·상세 썸네일과 스와이프 전체보기 갤러리를 제공합니다.
+  - 방문 기록마다 최대 **4장**의 사진을 첨부할 수 있습니다. 용량을 줄여 기기 내에 저장하고 원본 촬영 위치 정보(EXIF GPS)는 제거합니다. 스와이프 전체보기 갤러리를 제공하며, 리스트 카드에는 사진이 있는 가장 최근 방문의 첫 사진을 대표 썸네일로 보여 줍니다.
 - **방문 자동 감지 실험 & 확인 대기**
   - 선택한 **1개 가게**를 대상으로 지오펜싱 진입/이탈을 실험하고, 감지된 방문은 자동 확정하지 않고 `확인 대기` 후보로 보관해 사용자가 직접 확인·수정·제외할 수 있습니다.
   - Debug 빌드에서는 위치 권한 없이 `자동 감지 → 개발용 모의 감지`로 후보 생성·확정 흐름을 시험할 수 있습니다(모의 기록 표시, 알림 미발송, Release 빌드 제외).
@@ -139,7 +139,7 @@ xcodebuild -project FoodLog.xcodeproj -scheme FoodLog \
 
 | 구분 | 항목 |
 | --- | --- |
-| **구현됨 (M0/M1)** | 네이버 지도/리스트 홈, 방문/저장 핀 구분, 검색·필터·정렬, 가게·방문 CRUD, 방문 사진 최대 4장(압축·EXIF 위치 제거·갤러리), 지도 좌표 선택, 단일 가게 지오펜싱 실험 & 확인 대기, Debug 모의 감지, 로컬 검색 서버 초안, 다크 모드 & Dynamic Type |
+| **구현됨** | 네이버 지도/리스트 홈, 방문/저장 핀 구분, 검색·필터·정렬, 가게·방문 CRUD, 방문 사진 최대 4장(압축·EXIF 위치 제거·갤러리), 지도 좌표 선택, 단일 가게 지오펜싱 실험 & 확인 대기, Debug 모의 감지, 리스트 대표 사진 썸네일, Spring Boot + PostgreSQL 공공데이터(MOIS 전국) 검색 백엔드, 다크 모드 & Dynamic Type |
 | **후속 작업** | 메뉴·동행인·지출 금액·카테고리, 월별 캘린더, 작성 중 초안 복구, 여러 가게 동시 감지, iCloud 백업/복원, 서버 동기화·AWS 배포, 실기기 현장 이동·콜드 스타트 알림·VoiceOver 최종 검증 |
 
 ---
@@ -152,5 +152,6 @@ xcodebuild -project FoodLog.xcodeproj -scheme FoodLog \
 | [Stitch UI 반영 및 리뷰](docs/STITCH_UI_REVIEW.md) | Stitch 디자인 토큰 적용 내역과 기능 차이 정리 |
 | [방문 사진 저장과 검증](docs/VISIT_PHOTOS.md) | 사진 압축·메타데이터 제거·저장소 정책 및 테스트 기록 |
 | [네이버 지도 전환 안내](docs/NAVER_MAP_MIGRATION.md) · [검증 기록](docs/NAVER_MAP_VALIDATION.md) | MapKit → 네이버 지도 SDK 전환 및 화면 검증 |
-| [음식점 검색 초안](docs/PLACE_SEARCH_DRAFT.md) · [외부 데이터 보관 검토](docs/PLACE_PROVIDER_STORAGE_REVIEW.md) | 외부 검색 정보와 개인 기록 분리 설계 및 약관 검토 |
+| [Spring 백엔드](backend/spring/README.md) · [기술 결정 기록](docs/decisions/README.md) | Spring Boot + PostgreSQL 백엔드 실행·MOIS 카탈로그 수입·API, 결정 근거 |
+| [음식점 검색 설계](docs/PLACE_SEARCH_DRAFT.md) · [외부 데이터 보관 검토](docs/PLACE_PROVIDER_STORAGE_REVIEW.md) | 외부 검색 정보와 개인 기록 분리 설계 및 약관 검토 |
 | [품질 점검 보고서](docs/QUALITY_PASS_2026-11-28.md) · [VALIDATION.md](VALIDATION.md) | 품질 개선 내역과 상세 검증 로그 |

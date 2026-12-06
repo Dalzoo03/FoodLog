@@ -1,15 +1,14 @@
 # FoodLog Spring backend foundation
 
 Java 21 · Spring Boot 4.0.10 · Maven Wrapper · JDBC · Flyway · PostgreSQL 17 + pg_trgm (Docker). 결정 근거: [docs/decisions](../../docs/decisions/README.md).
-Python 검색 중계를 대체할 로컬 단일 사용자 백엔드다. Python과 같은 포트 8787을 사용하므로 둘 중 하나만 실행한다. iOS 코드와 SwiftData 저장소는 변경하지 않았다. 앱은 여전히 기존 검색 API만 사용하며 새 기록 API와의 동기화는 구현하지 않았다.
+레거시 Python 검색 중계를 대체한 로컬 단일 사용자 백엔드다. Python과 같은 포트 8787을 사용하므로 둘 중 하나만 실행한다. iOS 검색 화면은 `/public-places`(공공데이터 후보)와 `/places`(네이버 임시 참고)를 함께 사용한다. 개인 기록은 여전히 기기 SwiftData에 저장하며 서버 기록 API와의 동기화는 구현하지 않았다.
 
 ## 실행
 
 ```sh
 cd backend/spring
 docker compose up -d   # PostgreSQL 17 (127.0.0.1:5432, DB foodlog / 테스트 DB foodlog_test)
-export JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home
-# 다른 OS에서는 설치한 Java 21 경로로 설정한다.
+# Java 21이 PATH에 없으면 JAVA_HOME을 설치 경로로 지정한다(선택).
 ./mvnw spring-boot:run
 ```
 
@@ -52,7 +51,7 @@ FOODLOG_CATALOG_FILE=./examples/catalog.synthetic.json ./mvnw spring-boot:run
 | businessStatus | `OPEN` / `CLOSED` / `OTHER`. 상태코드를 원천별 확인 후 정규화 |
 | sourceUpdatedAt | 원천 수정 시각 문자열(1~40자). 수입 시각과 별개이며 정렬/갱신 충돌 판정에 사용하지 않음 |
 
-`FOODLOG_CATALOG_FILE`에 디렉터리를 주면 그 안의 `*.json` 조각을 이름순으로 모두 수입한다(조각마다 위 제한 적용).
+`FOODLOG_CATALOG_FILE`에 디렉터리를 주면 그 안의 `*.json` 조각을 이름순으로 모두 읽고 검증(조각마다 위 제한 적용)한 뒤 **단일 트랜잭션**으로 수입한다. 어느 조각이라도 실패하면 전체가 롤백되며, 오류에는 레코드·경로 대신 조각 순번과 실패 유형(크기 초과/JSON 파싱/검증 필드 경로)만 표시한다.
 
 ### 전국 적재 (`tools/mois_catalog.py`)
 
@@ -72,7 +71,7 @@ FOODLOG_CATALOG_FILE=./catalog-local/mois ./mvnw spring-boot:run                
 
 원시 CSV/서울 API JSON은 이 파일과 다른 형식이다. 원시 `X/Y`를 latitude/longitude로 옮기면 안 된다. 전국 파일 다운로드는 아직 포함하지 않았다. 수입자가 원천·라이선스·CRS·변환 결과를 확인하고 정규화 파일을 준비해야 한다. enum/숫자 범위 검사만으로 데이터의 실제 출처나 좌표 정확도가 보장되지는 않는다.
 
-수입은 행 단위 upsert이며 파일에서 빠진 원천은 삭제하지 않는다. 폐업은 `CLOSED`로 명시적으로 수입한다. 원천 수정 시각 역전 방지는 없으므로 오래된 파일로 재수입하지 않는다. 전국 원본·개인 DB는 저장소에 커밋하지 않는다.
+수입은 행 단위 upsert이며 파일에서 빠진 원천은 삭제하지 않는다. 폐업은 `CLOSED`로 명시적으로 수입한다. 증분 수집 행은 원천에 좌표가 비어 오는 경우가 많아, 새 행의 좌표가 null이면 기존 좌표를 유지한다(2026-12-06 증분 1,407건 실검증: OPEN 870 / CLOSED 537, 기존 좌표 1,010건 보존). 원천 수정 시각 역전 방지는 없으므로 오래된 파일로 재수입하지 않는다. 전국 원본·개인 DB는 저장소에 커밋하지 않는다.
 
 ## API
 
@@ -90,10 +89,10 @@ FOODLOG_CATALOG_FILE=./catalog-local/mois ./mvnw spring-boot:run                
 | GET `/restaurants/{id}` | 개인 식당 상세 |
 | PUT `/restaurants/{id}` | 직접 등록 식당만 이름·주소·좌표 전체 수정. body는 직접 등록과 같음. 공공 식당은 409 |
 | DELETE `/restaurants/{id}` | 방문이 없을 때만 204. 방문이 있으면 409, 자동 연쇄 삭제하지 않음 |
-| POST `/restaurants/{id}/visits` | `{ "visitedOn":"2026-12-03", "memo":"내 리뷰" }` → 201 |
+| POST `/restaurants/{id}/visits` | `{ "visitedOn":"2026-12-03", "memo":"내 리뷰" }` → 201. 미래 날짜는 400 |
 | GET `/restaurants/{id}/visits?offset=0` | `{ "visits": [...] }`, 방문일 내림차순 최대200개, offset 페이지 |
 | GET `/visits/{id}` | 방문 상세 |
-| PUT `/visits/{id}` | 방문 날짜·메모 전체 수정. 생성과 같은 body |
+| PUT `/visits/{id}` | 방문 날짜·메모 전체 수정. 생성과 같은 body(미래 날짜 400) |
 | DELETE `/visits/{id}` | 204 |
 
 식당 응답: `id, origin(MANUAL/PUBLIC_DATA), publicPlaceId, name, address, latitude, longitude, createdAt`.
@@ -103,4 +102,4 @@ FOODLOG_CATALOG_FILE=./catalog-local/mois ./mvnw spring-boot:run                
 
 ## 검증 상태
 
-이번 구현에서 `./mvnw -DskipTests test-compile`로 main/test 소스 컴파일만 확인했다. 테스트 실행·서버 기동·실제 공급자 호출·DB 재시작·앱 QA는 하지 않았다. 테스트와 수용 기준은 [Gemini 인계](../../docs/SPRING_BACKEND_GEMINI_HANDOFF.md)를 따른다.
+`./mvnw test`(Docker PostgreSQL의 `foodlog_test` 사용)가 통과한다. 카탈로그 원자적 수입·재수입 좌표 보존·방문 선삭제 409·미래 방문일 거부 등을 검사한다. iOS `PublicPlaceLiveUITests`(`TEST_RUNNER_FOODLOG_LIVE_BACKEND=1`)로 실행 중인 서버와 앱 검색·저장·지도 핀 흐름을 확인했다. 초기 수용 기준: [인계 문서](../../docs/SPRING_BACKEND_GEMINI_HANDOFF.md).
