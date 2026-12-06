@@ -11,6 +11,8 @@ struct VisitedPlacesHomeView: View {
         let visited = VisitedPlaceSummary.make(restaurants: restaurants, visits: visits)
         let places = MapPlace.make(restaurants: restaurants, visited: visited)
         VisitedPlacesContent(places: places, pinGroups: MapPinGroup.make(entries: places),
+                             // Every visit, not just the latest: an older visit may supply the thumbnail.
+                             photoReloadKey: visits.map { "\($0.id):\($0.updatedAt.timeIntervalSince1970)" },
                              pendingCount: pendingCount, onOpenCandidates: onOpenCandidates)
     }
 }
@@ -19,6 +21,7 @@ struct VisitedPlacesHomeView: View {
 private struct VisitedPlacesContent: View {
     let places: [MapPlace]
     let pinGroups: [MapPinGroup]
+    let photoReloadKey: [String]
     let pendingCount: Int
     let onOpenCandidates: () -> Void
     @Environment(DiaryStore.self) private var store
@@ -372,7 +375,7 @@ private struct VisitedPlacesContent: View {
             HStack { Spacer(); newVisitButton }.padding(.horizontal, 20).padding(.vertical, 8)
                 .background(FoodLogStyle.page.opacity(0.96))
         }
-        .task(id: places.compactMap(\.latestVisit).map { "\($0.id):\($0.updatedAt.timeIntervalSince1970)" }) {
+        .task(id: photoReloadKey) {
             // Keyed by restaurant: newest visit with photos wins, falling back to older visits.
             var loaded: [UUID: VisitPhotoSummary] = [:]
             let byRestaurant = Dictionary(grouping: (try? store.visits()) ?? [], by: \.restaurantID)
