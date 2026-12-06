@@ -41,6 +41,26 @@
 ## 결정 및 병합 (2026-12-06 17:49 KST)
 - **결정**: `feature/codex-backend`를 `dev`에 병합 후 push (사용자 위임: "너가 판단해서 해").
 - **근거**: Spring 백엔드, 전국 MOIS 수집·증분 갱신, 좌표 보존 수정(`fc736b7`), iOS `/public-places` 연동이 모두 단위·실서버·Codex 독립 검증을 통과한 상태. 별도 대형 작업(iOS-서버 DB 동기화 등)을 얹기 전에 검증된 기준선을 `dev`에 반영하는 것이 안전함.
+- **결과**: `origin/dev` 반영 완료 (`c85af3f`), GitHub 기본 브랜치 `dev`로 전환.
+
+---
+
+## 작업 3·4: README 스크린샷 갱신 (`82dbf21`, `01548cb`)
+- **내용**: `큰 글씨 (Dynamic Type)` 미리보기 제거 → 실제 Spring + Postgres(MOIS) + 네이버 검색 API 연동 스크린샷(`place-search-live.png`) 교체, `photo-editor.png`/`photo-preview.png`를 실제 음식·카페 사진 2장(크루아상·라떼, 트러플 파스타)으로 재촬영.
+- **결과**: `dev` 병합 및 `origin/dev` push 완료 (`3e46251`).
+
+---
+
+## 작업 5: 리스트 카드 대표 음식 사진 썸네일 표시 (`00d05f9`, `7509fca`)
+- **담당자**: Claude (구현·수정) → Codex (독립 검증·재검증)
+- **상태**: 완료 (Codex 최종 검증 통과)
+- **구현 내용**:
+  - `VisitedPlaces.swift`: `RepresentativePhoto.pick` 추가 — 사진이 있는 가장 최근 방문의 첫 번째(`position` 순) 사진 선택, 최근 방문에 사진이 없으면 이전 방문으로 폴백, 사진 없으면 `nil` (SwiftData 스키마 변경 없음).
+  - `VisitedPlacesHome.swift`: 64×64 둥근 썸네일(`VisitPhotoThumbnail`, cornerRadius 14) 표시, 사진 없는 가게는 기존 텍스트 레이아웃 유지.
+  - `7509fca` (Codex 리뷰 반영): 부모 `@Query`의 모든 방문 `id/updatedAt`을 `photoReloadKey`로 전달해 이전 방문 사진 편집·삭제 시에도 썸네일이 즉시 갱신되도록 보완.
+- **검증 결과**:
+  - Codex 독립 실행: `xcodebuild test -scheme FoodLog -destination "platform=iOS Simulator,name=iPhone 18 Pro" -only-testing:FoodLogTests` → 종료코드 0, **51/51 통과 (`TEST SUCCEEDED`)**.
+- **대기 중**: `feature/codex-backend` (`7509fca` + 로그) → `dev` 병합·push 여부 확인 대기.
 - **선정 근거**:
   - 이전 수집 시각(`20261205173724`)으로부터 24시간 이상 경과하여 미실행 상태였던 증분 갱신 및 폐업(`CLOSED`) 반영 경로를 실제 API와 PostgreSQL DB로 검증할 수 있는 시점.
 - **완료 조건**:
