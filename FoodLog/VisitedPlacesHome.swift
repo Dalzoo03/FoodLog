@@ -385,7 +385,7 @@ private struct VisitedPlacesContent: View {
     private func magazineCard(_ place: MapPlace, photo: VisitPhotoSummary) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Color.clear.frame(height: 156)
-                .overlay { Image(uiImage: photo.image).resizable().scaledToFill() }
+                .overlay { Image(uiImage: photo.image).resizable().scaledToFill().accessibilityHidden(true) }
                 .clipped()
                 .overlay(alignment: .topTrailing) {
                     Text(visitCountText(place)).font(.caption.weight(.semibold)).foregroundStyle(.white)
@@ -402,7 +402,6 @@ private struct VisitedPlacesContent: View {
                             .padding(12)
                     }
                 }
-                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 8) {
                 Text(place.restaurant.name).font(.title3.weight(.semibold)).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
                 if !place.restaurant.address.isEmpty { Text(place.restaurant.address).font(.caption).foregroundStyle(.secondary) }
