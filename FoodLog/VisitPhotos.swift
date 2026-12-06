@@ -120,8 +120,10 @@ struct DecodedPhotoImage: View {
         }
         .task(id: id) {
             if let hit = VisitPhotoDecoder.cached(id: id, maxPixel: maxPixel) { image = hit; return }
-            image = await VisitPhotoDecoder.image(id: id, data: data, maxPixel: maxPixel)
-            failed = image == nil
+            let decoded = await VisitPhotoDecoder.image(id: id, data: data, maxPixel: maxPixel)
+            guard !Task.isCancelled else { return }
+            image = decoded
+            failed = decoded == nil
         }
     }
 }
@@ -285,6 +287,7 @@ struct PhotoCropSheet: View {
     @State private var baseOffset: CGSize = .zero
     @State private var error: String?
     @State private var applying = false
+    @State private var applyTask: Task<Void, Never>?
     private var pixelSize: CGSize { CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale) }
 
     var body: some View {
@@ -337,7 +340,7 @@ struct PhotoCropSheet: View {
             }
             if let error { Text(error).font(.footnote).foregroundStyle(.red) }
             HStack(spacing: 12) {
-                Button("취소", action: onCancel).buttonStyle(CropButtonStyle(filled: false))
+                Button("취소") { applyTask?.cancel(); onCancel() }.buttonStyle(CropButtonStyle(filled: false))
                 Button("초기화", action: reset).buttonStyle(CropButtonStyle(filled: false))
                 Button {
                     apply()
@@ -352,6 +355,7 @@ struct PhotoCropSheet: View {
         }
         .padding(.top, 24)
         .background(Color.black.ignoresSafeArea())
+        .onDisappear { applyTask?.cancel() }
         .environment(\.colorScheme, .dark) // local only: preferredColorScheme would leak to the editor
     }
     private func settle() {
@@ -362,13 +366,15 @@ struct PhotoCropSheet: View {
         guard !applying else { return }
         applying = true; error = nil
         let image = image, aspect = aspect, zoom = zoom, offset = offset
-        Task {
+        applyTask = Task {
             do {
                 let data = try await Task.detached(priority: .userInitiated) {
                     try PhotoCrop.crop(image, aspect: aspect, zoom: zoom, offset: offset)
                 }.value
+                guard !Task.isCancelled else { return }
                 onApply(data)
             } catch {
+                guard !Task.isCancelled else { return }
                 self.error = error.localizedDescription
             }
             applying = false
