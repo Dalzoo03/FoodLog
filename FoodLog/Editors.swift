@@ -249,6 +249,7 @@ struct VisitEditor: View {
         candidate != nil && visits.contains { $0.restaurantID == restaurantID && $0.source == "manual" && abs($0.visitedAt.timeIntervalSince(visitedAt)) < 2 * 3600 }
     }
     var body: some View {
+        let photoCount = photos.count
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
@@ -270,11 +271,12 @@ struct VisitEditor: View {
                         VisitPhotoStrip(photos: photos, onRemove: { id in photos.removeAll { $0.id == id } }, onCrop: { id, data in
                             if let index = photos.firstIndex(where: { $0.id == id }) { photos[index] = VisitPhotoDraft(id: UUID(), data: data) }
                         }, trailing: AnyView(
-                            PhotosPicker(selection: $selectedPhotos, maxSelectionCount: max(1, VisitPhotoImport.limit - photos.count), matching: .images) {
+                            PhotosPicker(selection: $selectedPhotos, maxSelectionCount: max(1, VisitPhotoImport.limit - photoCount), matching: .images) {
+                                // Captured value, not `photos`: the label closure is nonisolated.
                                 VStack(spacing: 6) {
                                     Image(systemName: "plus").font(.title3.weight(.semibold))
                                     Text("사진 추가").font(.caption.weight(.semibold))
-                                    Text("\(photos.count) / 4").font(.caption2).foregroundStyle(.secondary)
+                                    Text("\(photoCount) / 4").font(.caption2).foregroundStyle(.secondary)
                                 }
                                 .foregroundStyle(FoodLogStyle.forest)
                                 .frame(width: 96, height: 96)
