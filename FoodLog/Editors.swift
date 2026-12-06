@@ -267,7 +267,9 @@ struct VisitEditor: View {
                     // Photo strip first: attached thumbnails followed by a dashed "+ 사진 추가" card.
                     VStack(alignment: .leading, spacing: 8) {
                         Text("음식 사진 \(photos.count) / 4장").font(.headline).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
-                        VisitPhotoStrip(photos: photos, onRemove: { id in photos.removeAll { $0.id == id } }, trailing: AnyView(
+                        VisitPhotoStrip(photos: photos, onRemove: { id in photos.removeAll { $0.id == id } }, onCrop: { id, data in
+                            if let index = photos.firstIndex(where: { $0.id == id }) { photos[index] = VisitPhotoDraft(id: UUID(), data: data) }
+                        }, trailing: AnyView(
                             PhotosPicker(selection: $selectedPhotos, maxSelectionCount: max(1, VisitPhotoImport.limit - photos.count), matching: .images) {
                                 VStack(spacing: 6) {
                                     Image(systemName: "plus").font(.title3.weight(.semibold))
@@ -275,7 +277,7 @@ struct VisitEditor: View {
                                     Text("\(photos.count) / 4").font(.caption2).foregroundStyle(.secondary)
                                 }
                                 .foregroundStyle(FoodLogStyle.forest)
-                                .frame(width: 108, height: 108)
+                                .frame(width: 96, height: 96)
                                 .background(FoodLogStyle.paper, in: RoundedRectangle(cornerRadius: 16))
                                 .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(FoodLogStyle.forest.opacity(0.35), style: StrokeStyle(lineWidth: 1.2, dash: [5, 4])) }
                             }
