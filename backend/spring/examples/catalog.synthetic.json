@@ -1,0 +1,29 @@
+{
+  "crs": "EPSG:4326",
+  "places": [
+    {
+      "source": "SEOUL_GENERAL",
+      "districtCode": "synthetic-district",
+      "managementId": "synthetic-restaurant-001",
+      "name": "테스트 식당 (합성 데이터)",
+      "address": "테스트구 예제길 1 (실제 주소 아님)",
+      "category": "한식",
+      "latitude": 37.5,
+      "longitude": 127.0,
+      "businessStatus": "OPEN",
+      "sourceUpdatedAt": "2026-12-03"
+    },
+    {
+      "source": "SEOUL_REST",
+      "districtCode": "synthetic-district",
+      "managementId": "synthetic-cafe-001",
+      "name": "테스트 카페 (합성 데이터)",
+      "address": "테스트구 예제길 2 (실제 주소 아님)",
+      "category": "커피숍",
+      "latitude": null,
+      "longitude": null,
+      "businessStatus": "CLOSED",
+      "sourceUpdatedAt": "2026-12-03"
+    }
+  ]
+}
