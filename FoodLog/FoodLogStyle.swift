@@ -2,11 +2,15 @@ import SwiftUI
 
 // Paired semantic colors keep the journal legible in both appearances.
 enum FoodLogStyle {
-    static let action = Color(red: 0.247, green: 0.369, blue: 0.212)
-    static let forest = color(light: 0x3F5E36, dark: 0xADD09F)
-    static let page = color(light: 0xFCF9F2, dark: 0x121411)
-    static let paper = color(light: 0xF8F3E8, dark: 0x1A1C19)
-    static let sage = color(light: 0xE1EAD9, dark: 0x304E28)
+    // Editorial Journal palette: cream paper, deep olive ink, dark olive dock, sage tags, white cards.
+    static let action = color(light: 0x263B25, dark: 0x3F5E36)
+    static let forest = color(light: 0x263B25, dark: 0xADD09F)
+    static let page = color(light: 0xFAF7F0, dark: 0x121411)
+    static let paper = color(light: 0xF4EFE3, dark: 0x1A1C19)
+    static let card = color(light: 0xFFFFFF, dark: 0x1E211D)
+    static let dock = color(light: 0x1F2E1E, dark: 0x1F2E1E)
+    static let sage = color(light: 0xE4EDE0, dark: 0x304E28)
+    static let border = forest.opacity(0.09)
     static let ink = color(light: 0x26241E, dark: 0xE3E3DD)
     static let ochre = color(light: 0x80500F, dark: 0xF1C488)
     static let pending = color(light: 0xFBF0D9, dark: 0x3F3321)
@@ -61,7 +65,7 @@ struct JournalSectionHeading: View {
     var body: some View {
         let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
         layout {
-            Text(title).font(.headline).foregroundStyle(FoodLogStyle.ink)
+            Text(title).font(.headline).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
             if !textSize.isAccessibilitySize { Spacer() }
             Text(detail).font(.caption).foregroundStyle(.secondary)
         }.padding(.top, 8)
@@ -132,3 +136,36 @@ struct JournalChip: View {
     }
 }
 
+
+// Editorial Journal building blocks: white card with a hairline olive border and serif section titles.
+struct EditorialSectionTitle: View {
+    let title: String
+    var accessibilityTitle: String? = nil
+    var body: some View {
+        Text(title)
+            .font(.title3.weight(.semibold)).fontDesign(.serif)
+            .foregroundStyle(FoodLogStyle.ink)
+            .padding(.top, 10)
+            .accessibilityLabel(accessibilityTitle ?? title)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+struct EditorialTag: View {
+    let title: String
+    var body: some View {
+        Text(title)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(FoodLogStyle.forest)
+            .padding(.horizontal, 9).padding(.vertical, 4)
+            .background(FoodLogStyle.sage, in: Capsule())
+    }
+}
+
+extension View {
+    func editorialCard(padding: CGFloat = 18) -> some View {
+        self.padding(padding).frame(maxWidth: .infinity, alignment: .leading)
+            .background(FoodLogStyle.card, in: RoundedRectangle(cornerRadius: 20))
+            .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(FoodLogStyle.border, lineWidth: 1) }
+    }
+}

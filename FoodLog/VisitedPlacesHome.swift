@@ -180,7 +180,7 @@ private struct VisitedPlacesContent: View {
                 HStack(spacing: 8) {
                     Image(systemName: "fork.knife.circle.fill")
                         .font(.title2).foregroundStyle(FoodLogStyle.forest).accessibilityHidden(true)
-                    Text("FoodLog").font(.headline).foregroundStyle(FoodLogStyle.ink)
+                    Text("FoodLog").font(.title3.weight(.semibold)).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
                 }
                 if !textSize.isAccessibilitySize { Spacer(minLength: 8) }
                 Picker("보기 방식", selection: $mode) {
@@ -341,32 +341,12 @@ private struct VisitedPlacesContent: View {
                     }
                 }
                 ForEach(filteredListPlaces) { place in
-                    let photoSummary = photoSummaries[place.id]
                     Button { selectedID = place.id } label: {
-                        HStack(alignment: .top, spacing: 14) {
-                            VStack(alignment: .leading, spacing: 10) {
-                                headerLayout {
-                                    Text(place.restaurant.name).font(.title3.weight(.semibold)).foregroundStyle(FoodLogStyle.ink)
-                                    if !textSize.isAccessibilitySize { Spacer() }
-                                    Text(place.visitCount == 0 ? "저장한 가게" : "\(place.visitCount)회 방문").font(.caption.weight(.medium)).foregroundStyle(FoodLogStyle.forest)
-                                }
-                                if !place.restaurant.address.isEmpty { Text(place.restaurant.address).font(.caption).foregroundStyle(.secondary) }
-                                if let latest = place.latestVisit {
-                                    Text(latest.formatted(.dateTime.year().month(.abbreviated).day().hour().minute())).font(.caption).foregroundStyle(.secondary)
-                                    if !latest.memo.isEmpty { Text(latest.memo).font(.subheadline).foregroundStyle(FoodLogStyle.ink).lineLimit(3) }
-                                } else { Text("아직 방문 기록이 없어요").font(.caption).foregroundStyle(.secondary) }
-                                if place.coordinate == nil || place.includesSimulation {
-                                    headerLayout {
-                                        if place.coordinate == nil { JournalBadge(title: "지도 위치 없음", systemImage: "mappin.slash", pending: true) }
-                                        if place.includesSimulation { JournalBadge(title: "모의 기록 포함", systemImage: "testtube.2", pending: true) }
-                                    }
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            if let photoSummary, !textSize.isAccessibilitySize {
-                                VisitPhotoThumbnail(summary: photoSummary, size: 64, cornerRadius: 14)
-                            }
-                        }.journalCard()
+                        if let photoSummary = photoSummaries[place.id] {
+                            magazineCard(place, photo: photoSummary)
+                        } else {
+                            compactCard(place)
+                        }
                     }.buttonStyle(.plain).accessibilityIdentifier("방문한 가게 \(place.restaurant.name)")
                 }
             }.frame(maxWidth: 720).padding(20).frame(maxWidth: .infinity)
@@ -388,6 +368,72 @@ private struct VisitedPlacesContent: View {
             photoSummaries = loaded
         }
         .accessibilityIdentifier("방문한 가게 리스트")
+    }
+
+    private func visitCountText(_ place: MapPlace) -> String {
+        place.visitCount == 0 ? "저장한 가게" : "\(place.visitCount)회 방문"
+    }
+    @ViewBuilder private func statusBadges(_ place: MapPlace) -> some View {
+        if place.coordinate == nil || place.includesSimulation {
+            headerLayout {
+                if place.coordinate == nil { JournalBadge(title: "지도 위치 없음", systemImage: "mappin.slash", pending: true) }
+                if place.includesSimulation { JournalBadge(title: "모의 기록 포함", systemImage: "testtube.2", pending: true) }
+            }
+        }
+    }
+    // Magazine card: full-bleed food photo, visit-count badge, date stamp, serif name below.
+    private func magazineCard(_ place: MapPlace, photo: VisitPhotoSummary) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Color.clear.frame(height: 156)
+                .overlay { Image(uiImage: photo.image).resizable().scaledToFill() }
+                .clipped()
+                .overlay(alignment: .topTrailing) {
+                    Text(visitCountText(place)).font(.caption.weight(.semibold)).foregroundStyle(.white)
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(.black.opacity(0.55), in: Capsule()).padding(12)
+                }
+                .overlay(alignment: .bottomLeading) {
+                    if let latest = place.latestVisit {
+                        Text(latest.formatted(.dateTime.month(.abbreviated).day()))
+                            .font(.caption.weight(.bold)).fontDesign(.serif)
+                            .foregroundStyle(FoodLogStyle.forest)
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .background(FoodLogStyle.page.opacity(0.92), in: RoundedRectangle(cornerRadius: 8))
+                            .padding(12)
+                    }
+                }
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(place.restaurant.name).font(.title3.weight(.semibold)).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
+                if !place.restaurant.address.isEmpty { Text(place.restaurant.address).font(.caption).foregroundStyle(.secondary) }
+                if let latest = place.latestVisit, !latest.memo.isEmpty {
+                    Text(latest.memo).font(.subheadline).foregroundStyle(FoodLogStyle.ink).lineLimit(3)
+                }
+                statusBadges(place)
+            }
+            .padding(18).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(FoodLogStyle.card)
+        .clipShape(RoundedRectangle(cornerRadius: 22))
+        .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(FoodLogStyle.border, lineWidth: 1) }
+        .accessibilityElement(children: .combine)
+    }
+    // Compact white card for places without photos: no empty placeholder.
+    private func compactCard(_ place: MapPlace) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            headerLayout {
+                Text(place.restaurant.name).font(.title3.weight(.semibold)).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
+                if !textSize.isAccessibilitySize { Spacer() }
+                Text(visitCountText(place)).font(.caption.weight(.medium)).foregroundStyle(FoodLogStyle.forest)
+            }
+            if !place.restaurant.address.isEmpty { Text(place.restaurant.address).font(.caption).foregroundStyle(.secondary) }
+            if let latest = place.latestVisit {
+                Text(latest.formatted(.dateTime.year().month(.abbreviated).day().hour().minute())).font(.caption).foregroundStyle(.secondary)
+                if !latest.memo.isEmpty { Text(latest.memo).font(.subheadline).foregroundStyle(FoodLogStyle.ink).lineLimit(3) }
+            } else { Text("아직 방문 기록이 없어요").font(.caption).foregroundStyle(.secondary) }
+            statusBadges(place)
+        }
+        .editorialCard(padding: 20)
     }
 
     private var headerLayout: AnyLayout {

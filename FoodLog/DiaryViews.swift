@@ -15,6 +15,10 @@ struct DiaryRootView: View {
             CandidateListView().tabItem { Label("확인 대기", systemImage: "tray") }.badge(pending.count).tag(2)
             DetectionView().tabItem { Label("자동 감지", systemImage: "location.circle") }.tag(3)
         }
+        // Dark olive dock where the system honors bar backgrounds (pre-glass tab bars); the iOS 26+ glass bar keeps its material.
+        .toolbarBackground(FoodLogStyle.dock, for: .tabBar)
+        .toolbarBackground(.visible, for: .tabBar)
+        .toolbarColorScheme(.dark, for: .tabBar)
         .onChange(of: phase) { _, value in if value == .active { detection.refresh() } }
         .sheet(item: $detection.route) { route in CandidateDestination(candidateID: route.id) }
         .alert("확인이 필요해요", isPresented: Binding(get: { detection.errorMessage != nil }, set: { if !$0 { detection.errorMessage = nil } })) {

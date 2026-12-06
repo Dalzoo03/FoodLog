@@ -116,61 +116,62 @@ struct PlaceSearchView: View {
     var body: some View {
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         NavigationStack {
-            List {
-                Section {
-                    HStack(spacing: 10) {
-                        Image(systemName: "magnifyingglass")
-                            .foregroundStyle(.secondary)
-                            .accessibilityHidden(true)
-                        TextField("가게명 또는 지역과 음식", text: $query)
-                            .submitLabel(.search).onSubmit { attempt += 1 }
-                            .accessibilityIdentifier("음식점 검색어")
-                        if !query.isEmpty {
-                            Button { query = "" } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 32, height: 32)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "magnifyingglass")
+                                .foregroundStyle(FoodLogStyle.forest)
+                                .accessibilityHidden(true)
+                            TextField("가게명 또는 지역과 음식", text: $query)
+                                .submitLabel(.search).onSubmit { attempt += 1 }
+                                .accessibilityIdentifier("음식점 검색어")
+                            if !query.isEmpty {
+                                Button { query = "" } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 32, height: 32)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("검색어 지우기")
+                            }
+                            Button { attempt += 1 } label: {
+                                Text("검색").font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 14).frame(minHeight: 36)
+                                    .background(FoodLogStyle.action, in: Capsule())
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel("검색어 지우기")
+                            .disabled(trimmedQuery.isEmpty || loading)
+                            .opacity(trimmedQuery.isEmpty || loading ? 0.45 : 1)
                         }
+                        .padding(.leading, 16).padding(.trailing, 6)
+                        .frame(minHeight: 52)
+                        .background(FoodLogStyle.card, in: Capsule())
+                        .overlay { Capsule().strokeBorder(FoodLogStyle.forest.opacity(0.35), lineWidth: 1) }
+                        Text("예: 성수 파스타, 가게 이름과 지점명").font(.caption).foregroundStyle(.secondary).padding(.leading, 6)
                     }
-                    Button { attempt += 1 } label: {
-                        Label("검색", systemImage: "magnifyingglass")
-                            .font(.subheadline.weight(.semibold))
-                    }
-                    .disabled(trimmedQuery.isEmpty || loading)
-                } footer: { Text("예: 성수 파스타, 가게 이름과 지점명") }
 
-                if loading {
-                    Section {
+                    if loading {
                         HStack(spacing: 12) {
                             ProgressView()
-                            Text("가게를 찾고 있어요")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, 6)
+                            Text("가게를 찾고 있어요").font(.subheadline).foregroundStyle(.secondary)
+                        }.editorialCard()
                     }
-                }
 
-                if let error {
-                    Section {
+                    if let error {
                         VStack(alignment: .leading, spacing: 10) {
                             Label("검색을 불러오지 못했어요", systemImage: "exclamationmark.triangle")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(FoodLogStyle.ochre)
-                            Text(error)
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, 4)
-                        Button("다시 검색", systemImage: "arrow.clockwise") { attempt += 1 }
+                            Text(error).font(.subheadline).foregroundStyle(.secondary)
+                            Button("다시 검색", systemImage: "arrow.clockwise") { attempt += 1 }
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(FoodLogStyle.forest)
+                        }.editorialCard()
                     }
-                }
 
-                if searched || !publicResults.isEmpty {
-                    Section {
+                    if searched || !publicResults.isEmpty {
+                        EditorialSectionTitle(title: "저장 가능한 가게 · 공공데이터", accessibilityTitle: "저장 가능한 가게 후보 (공공데이터)")
                         if publicResults.isEmpty {
                             Text(publicError ?? "공공데이터에서 일치하는 가게를 찾지 못했어요. 아래에서 직접 등록할 수 있어요.")
                                 .font(.subheadline).foregroundStyle(.secondary)
@@ -179,87 +180,84 @@ struct PlaceSearchView: View {
                             Button {
                                 onSelectPublicPlace?(place); dismiss()
                             } label: {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text(place.name).font(.headline).foregroundStyle(FoodLogStyle.ink)
-                                    Label(place.address?.isEmpty == false ? place.address! : "주소 정보 없음", systemImage: "mappin.and.ellipse")
-                                        .font(.subheadline).foregroundStyle(.secondary)
-                                    if let category = place.category, !category.isEmpty {
-                                        Text(category)
-                                            .font(.caption.weight(.medium))
-                                            .foregroundStyle(FoodLogStyle.forest)
-                                            .padding(.horizontal, 8).padding(.vertical, 3)
-                                            .background(FoodLogStyle.sage.opacity(0.75), in: Capsule())
+                                HStack(alignment: .center, spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        Text(place.name).font(.headline).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
+                                        Label(place.address?.isEmpty == false ? place.address! : "주소 정보 없음", systemImage: "mappin.and.ellipse")
+                                            .font(.subheadline).foregroundStyle(.secondary)
+                                        if let category = place.category, !category.isEmpty { EditorialTag(title: category) }
                                     }
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.vertical, 6)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    if onSelectPublicPlace != nil {
+                                        Text("선택").font(.caption.weight(.semibold)).foregroundStyle(.white)
+                                            .padding(.horizontal, 12).frame(minHeight: 32)
+                                            .background(FoodLogStyle.action, in: Capsule())
+                                            .accessibilityHidden(true)
+                                    }
+                                }.editorialCard()
                             }
+                            .buttonStyle(.plain)
                             .disabled(onSelectPublicPlace == nil)
                             .accessibilityIdentifier("공공데이터 후보 \(place.id)")
                         }
-                    } header: { Text("저장 가능한 가게 후보 (공공데이터)") } footer: {
                         Text("이름이 같은 가게가 여러 곳일 수 있어요. 주소를 확인하고 직접 선택해 주세요.")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
-                }
 
-                if !results.isEmpty {
-                    Section {
+                    if !results.isEmpty {
+                        EditorialSectionTitle(title: "네이버 참고 정보 · 임시 조회 (\(results.count)건)")
                         ForEach(results) { place in
                             Button { selection = place } label: {
                                 HStack(alignment: .top, spacing: 12) {
                                     VStack(alignment: .leading, spacing: 6) {
-                                        Text(place.name)
-                                            .font(.headline)
-                                            .foregroundStyle(FoodLogStyle.ink)
+                                        Text(place.name).font(.headline).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
                                         if !place.address.isEmpty {
-                                            Text(place.address)
-                                                .font(.subheadline)
-                                                .foregroundStyle(.secondary)
+                                            Text(place.address).font(.subheadline).foregroundStyle(.secondary)
                                         }
-                                        if !place.category.isEmpty {
-                                            Text(place.category)
-                                                .font(.caption.weight(.medium))
-                                                .foregroundStyle(FoodLogStyle.forest)
-                                                .padding(.horizontal, 8)
-                                                .padding(.vertical, 3)
-                                                .background(FoodLogStyle.sage.opacity(0.75), in: Capsule())
-                                        }
+                                        if !place.category.isEmpty { EditorialTag(title: place.category) }
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     Image(systemName: "chevron.right")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(.tertiary)
-                                        .padding(.top, 4)
+                                        .font(.caption.weight(.semibold)).foregroundStyle(.tertiary).padding(.top, 4)
                                 }
-                                .padding(.vertical, 6)
-                            }.accessibilityIdentifier("검색 결과 \(place.id)")
+                                .padding(18).frame(maxWidth: .infinity, alignment: .leading)
+                                .background(FoodLogStyle.paper, in: RoundedRectangle(cornerRadius: 20))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 20)
+                                        .strokeBorder(FoodLogStyle.forest.opacity(0.25), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("검색 결과 \(place.id)")
                         }
-                    } header: { Text("네이버 검색 결과 · 임시 참고용 (\(results.count)건)") } footer: {
                         Text("정보를 확인할 가게를 선택해 주세요. 결과는 이 화면에서 조회하며 내 기록에 자동 저장하지 않아요.")
-                    }
-                } else if searched && !loading && error == nil {
-                    Section {
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else if searched && !loading && error == nil {
                         ContentUnavailableView(
                             "검색 결과가 없어요",
                             systemImage: "magnifyingglass",
                             description: Text("지역이나 지점명을 함께 입력하거나 아래에서 직접 기록 이름을 정해 보세요.")
-                        )
+                        ).editorialCard()
                     }
-                }
 
-                if let onUseOwnName, !trimmedQuery.isEmpty {
-                    Section {
+                    if let onUseOwnName, !trimmedQuery.isEmpty {
                         Button {
                             onUseOwnName(trimmedQuery); dismiss()
                         } label: {
                             Label("내가 입력한 검색어로 기록 이름 정하기", systemImage: "square.and.pencil")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(FoodLogStyle.forest)
-                        }.accessibilityIdentifier("내 검색어 사용")
-                    } footer: { Text("검색 결과의 가게 정보는 복사하지 않아요. 기록 이름과 위치는 직접 정하고 언제든 수정할 수 있어요.") }
+                                .editorialCard()
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("내 검색어 사용")
+                        Text("검색 결과의 가게 정보는 복사하지 않아요. 기록 이름과 위치는 직접 정하고 언제든 수정할 수 있어요.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
+                .padding(20)
             }
-            .journalForm()
+            .background(FoodLogStyle.page)
             .navigationTitle("음식점 검색").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("닫기") { dismiss() } } }
             .task(id: "\(query)\u{0}\(attempt)\u{0}\(phase == .active)") {

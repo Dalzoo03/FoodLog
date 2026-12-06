@@ -91,6 +91,7 @@ struct VisitPhotoThumbnail: View {
 struct VisitPhotoStrip: View {
     let photos: [VisitPhotoDraft]
     var onRemove: ((UUID) -> Void)?
+    var trailing: AnyView? = nil
     @State private var selectedID: UUID?
     private var selectedIndex: Int {
         photos.firstIndex(where: { $0.id == selectedID }) ?? 0
@@ -113,6 +114,7 @@ struct VisitPhotoStrip: View {
                         }
                     }
                 }
+                if let trailing { trailing }
             }.padding(.vertical, 4)
         }
         .sheet(isPresented: Binding(get: { selectedID != nil }, set: { if !$0 { selectedID = nil } })) {
