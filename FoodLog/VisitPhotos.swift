@@ -238,8 +238,9 @@ struct PhotoCropSheet: View {
             .pickerStyle(.segmented).padding(.horizontal, 24)
             .onChange(of: aspect) { _, _ in reset() }
             GeometryReader { geo in
-                let frameW = geo.size.width - 32
-                let frame = CGSize(width: frameW, height: min(frameW / aspect, geo.size.height))
+                // Fit both axes so the visible frame always matches the chosen aspect (landscape too).
+                let frameW = max(1, min(geo.size.width - 32, geo.size.height * aspect))
+                let frame = CGSize(width: frameW, height: frameW / aspect)
                 let crop = PhotoCrop.rect(imageSize: pixelSize, aspect: aspect, zoom: zoom, offset: offset)
                 let scale = frame.width / crop.width   // view points per image pixel
                 Image(uiImage: image).resizable()
