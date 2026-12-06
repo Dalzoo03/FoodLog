@@ -338,7 +338,7 @@ private struct VisitedPlacesContent: View {
                     }
                 }
                 ForEach(filteredListPlaces) { place in
-                    let photoSummary = place.latestVisit.flatMap { photoSummaries[$0.id] }
+                    let photoSummary = photoSummaries[place.id]
                     Button { selectedID = place.id } label: {
                         HStack(alignment: .top, spacing: 14) {
                             VStack(alignment: .leading, spacing: 10) {
@@ -361,7 +361,7 @@ private struct VisitedPlacesContent: View {
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             if let photoSummary, !textSize.isAccessibilitySize {
-                                VisitPhotoThumbnail(summary: photoSummary, size: 68, cornerRadius: 14)
+                                VisitPhotoThumbnail(summary: photoSummary, size: 64, cornerRadius: 14)
                             }
                         }.journalCard()
                     }.buttonStyle(.plain).accessibilityIdentifier("방문한 가게 \(place.restaurant.name)")
@@ -373,12 +373,14 @@ private struct VisitedPlacesContent: View {
                 .background(FoodLogStyle.page.opacity(0.96))
         }
         .task(id: places.compactMap(\.latestVisit).map { "\($0.id):\($0.updatedAt.timeIntervalSince1970)" }) {
+            // Keyed by restaurant: newest visit with photos wins, falling back to older visits.
             var loaded: [UUID: VisitPhotoSummary] = [:]
-            for visit in places.compactMap(\.latestVisit) {
-                guard let items = try? store.photos(for: visit.id),
-                      let first = items.first,
-                      let image = UIImage(data: first.data) else { continue }
-                loaded[visit.id] = VisitPhotoSummary(image: image, count: items.count)
+            let byRestaurant = Dictionary(grouping: (try? store.visits()) ?? [], by: \.restaurantID)
+            for place in places where place.latestVisit != nil {
+                guard let pick = RepresentativePhoto.pick(visits: byRestaurant[place.id] ?? [],
+                                                          photos: { (try? store.photos(for: $0)) ?? [] }),
+                      let image = UIImage(data: pick.photo.data) else { continue }
+                loaded[place.id] = VisitPhotoSummary(image: image, count: pick.count)
             }
             photoSummaries = loaded
         }

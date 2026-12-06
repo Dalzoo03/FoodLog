@@ -112,3 +112,19 @@ struct MapPinGroup: Identifiable {
         return groups
     }
 }
+
+/// Picks a place's list thumbnail without a schema change: the first photo (by position)
+/// of the newest visit that has any photos. Places with no photos at all return nil.
+enum RepresentativePhoto {
+    static func pick<P>(visits: [Visit], photos: (UUID) -> [P]) -> (photo: P, count: Int)? {
+        // Same newest-first order and tie-break as VisitedPlaceSummary.make.
+        let ordered = visits.map { ($0.id, $0.visitedAt) }.sorted {
+            $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.uuidString > $1.0.uuidString
+        }
+        for (id, _) in ordered {
+            let items = photos(id)
+            if let first = items.first { return (first, items.count) }
+        }
+        return nil
+    }
+}
