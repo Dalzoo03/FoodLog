@@ -250,73 +250,92 @@ struct VisitEditor: View {
     }
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    Label("한 끼의 기억을 남겨요", systemImage: "square.and.pencil")
-                        .font(.headline).foregroundStyle(FoodLogStyle.forest)
-                    Text("가게와 날짜는 필수, 나머지는 천천히 채워도 좋아요.").font(.subheadline).foregroundStyle(.secondary)
-                }
-                if let candidate {
-                    Section {
-                        Text(candidate.isSimulated ? "모의 감지로 만든 기록임을 표시해 저장해요." : "가게와 실제 방문일을 확인한 뒤 저장해 주세요. 다른 가게로 바꿀 수도 있어요.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        if hasNearbyManualVisit { Label("비슷한 시각에 직접 기록한 방문이 있어요. 중복인지 확인해 주세요.", systemImage: "exclamationmark.circle").foregroundStyle(.orange) }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("한 끼의 기억을 남겨요").font(.title2.weight(.semibold)).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
+                        Text("가게와 날짜는 필수, 나머지는 천천히 채워도 좋아요.").font(.subheadline).foregroundStyle(.secondary)
                     }
-                }
-                Section("어디에서 먹었나요?") {
+                    if let candidate {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(candidate.isSimulated ? "모의 감지로 만든 기록임을 표시해 저장해요." : "가게와 실제 방문일을 확인한 뒤 저장해 주세요. 다른 가게로 바꿀 수도 있어요.")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                            if hasNearbyManualVisit { Label("비슷한 시각에 직접 기록한 방문이 있어요. 중복인지 확인해 주세요.", systemImage: "exclamationmark.circle").foregroundStyle(.orange) }
+                        }.editorialCard()
+                    }
+
+                    // Photo strip first: attached thumbnails followed by a dashed "+ 사진 추가" card.
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("음식 사진 \(photos.count) / 4장").font(.headline).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
+                        VisitPhotoStrip(photos: photos, onRemove: { id in photos.removeAll { $0.id == id } }, trailing: AnyView(
+                            PhotosPicker(selection: $selectedPhotos, maxSelectionCount: max(1, VisitPhotoImport.limit - photos.count), matching: .images) {
+                                VStack(spacing: 6) {
+                                    Image(systemName: "plus").font(.title3.weight(.semibold))
+                                    Text("사진 추가").font(.caption.weight(.semibold))
+                                    Text("\(photos.count) / 4").font(.caption2).foregroundStyle(.secondary)
+                                }
+                                .foregroundStyle(FoodLogStyle.forest)
+                                .frame(width: 108, height: 108)
+                                .background(FoodLogStyle.paper, in: RoundedRectangle(cornerRadius: 16))
+                                .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(FoodLogStyle.forest.opacity(0.35), style: StrokeStyle(lineWidth: 1.2, dash: [5, 4])) }
+                            }
+                            .disabled(photos.count >= VisitPhotoImport.limit || importingPhotos || !photosLoaded)
+                            .accessibilityIdentifier("방문 사진 추가")
+                        ))
+                        if importingPhotos { ProgressView("사진을 준비하고 있어요") }
+                        Text("선택한 사진은 용량을 줄여 이 기기에 저장해요. 촬영 위치 정보는 저장하지 않아요.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+
+                    Text("어디에서 먹었나요?").font(.headline).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
                     Button { pickingRestaurant = true } label: {
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text("가게")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                Text("가게").font(.caption).foregroundStyle(.secondary)
                                 if let selectedRestaurant {
-                                    Text(selectedRestaurant.name)
-                                        .font(.body.weight(.medium))
-                                        .foregroundStyle(FoodLogStyle.ink)
+                                    Text(selectedRestaurant.name).font(.body.weight(.medium)).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
                                     if !selectedRestaurant.address.isEmpty {
-                                        Text(selectedRestaurant.address)
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
+                                        Text(selectedRestaurant.address).font(.caption).foregroundStyle(.secondary)
                                     }
                                 } else {
-                                    Text("가게를 선택해 주세요")
-                                        .font(.body)
-                                        .foregroundStyle(FoodLogStyle.forest)
+                                    Text("가게를 선택해 주세요").font(.body).foregroundStyle(FoodLogStyle.forest)
                                 }
                             }
                             Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.tertiary)
-                        }
-                        .padding(.vertical, 2)
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                        }.editorialCard()
                     }
+                    .buttonStyle(.plain)
                     .accessibilityIdentifier("가게 선택")
-                    Button("새 가게 등록", systemImage: "plus") { addingRestaurant = true }
+                    Button { addingRestaurant = true } label: {
+                        Label("새 가게 등록", systemImage: "plus").font(.subheadline.weight(.semibold)).foregroundStyle(FoodLogStyle.forest)
+                    }
+                    .frame(minHeight: 44)
                     DatePicker("방문일", selection: $visitedAt, in: ...Date.now)
                         .environment(\.timeZone, visit?.recordedTimeZone ?? .current)
-                }
-                Section {
-                    if !photos.isEmpty {
-                        VisitPhotoStrip(photos: photos, onRemove: { id in photos.removeAll { $0.id == id } })
+                        .editorialCard()
+
+                    Text("남기고 싶은 기억 (선택)").font(.headline).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
+                    VStack(alignment: .trailing, spacing: 6) {
+                        TextEditor(text: $memo).frame(minHeight: 140).scrollContentBackground(.hidden)
+                            .accessibilityLabel("메모").accessibilityIdentifier("메모")
+                        Text("\(memo.count) / 2,000자").font(.caption).foregroundStyle(memo.count > 2000 ? Color.red : Color.secondary)
+                    }.editorialCard(padding: 14)
+                    if let error { Text(error).foregroundStyle(.red).accessibilityIdentifier("저장 오류") }
+
+                    Button { save() } label: {
+                        Text("기록 저장").font(.headline).foregroundStyle(.white)
+                            .frame(maxWidth: .infinity, minHeight: 52)
+                            .background(FoodLogStyle.action, in: RoundedRectangle(cornerRadius: 16))
                     }
-                    PhotosPicker(selection: $selectedPhotos, maxSelectionCount: max(1, VisitPhotoImport.limit - photos.count), matching: .images) {
-                        Label("사진 추가", systemImage: "photo.badge.plus")
-                    }.disabled(photos.count >= VisitPhotoImport.limit || importingPhotos || !photosLoaded)
-                        .accessibilityIdentifier("방문 사진 추가")
-                    if importingPhotos { ProgressView("사진을 준비하고 있어요") }
-                } header: { Text("음식 사진 \(photos.count) / 4장") } footer: {
-                    Text("선택한 사진은 용량을 줄여 이 기기에 저장해요. 촬영 위치 정보는 저장하지 않아요.")
+                    .buttonStyle(.plain)
+                    .disabled(saving || restaurantID == nil || importingPhotos || !photosLoaded)
+                    .opacity(saving || restaurantID == nil || importingPhotos || !photosLoaded ? 0.45 : 1)
                 }
-                Section {
-                    TextEditor(text: $memo).frame(minHeight: 140).accessibilityLabel("메모").accessibilityIdentifier("메모")
-                    Text("\(memo.count) / 2,000자").font(.caption).foregroundStyle(memo.count > 2000 ? Color.red : Color.secondary)
-                } header: { Text("남기고 싶은 기억 (선택)") }
-                if let error { Section { Text(error).foregroundStyle(.red).accessibilityIdentifier("저장 오류") } }
+                .padding(20)
             }
-            .journalForm()
+            .scrollDismissesKeyboard(.interactively)
+            .background(FoodLogStyle.page)
             .navigationBarTitleDisplayMode(.inline)
             .navigationTitle(visit == nil ? "방문 기록 추가" : "기록 수정")
             .toolbar {
