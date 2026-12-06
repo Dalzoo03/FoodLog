@@ -197,9 +197,7 @@ private struct VisitedPlacesContent: View {
                 }.accessibilityLabel("가게 검색·등록")
             }
             .padding(10)
-            .background(FoodLogStyle.page, in: RoundedRectangle(cornerRadius: 28))
-            .overlay { RoundedRectangle(cornerRadius: 28).strokeBorder(FoodLogStyle.sage, lineWidth: 1) }
-            .shadow(color: .black.opacity(0.08), radius: 12, y: 4)
+            .floatingSurface(cornerRadius: 28)
             headerLayout {
                 Text("내 가게 \(places.count)곳 · 방문 \(places.filter { $0.visitCount > 0 }.count)곳")
                     .font(.caption.weight(.medium)).foregroundStyle(FoodLogStyle.ink)
@@ -210,8 +208,9 @@ private struct VisitedPlacesContent: View {
                     }.accessibilityIdentifier("대기 후보 보기")
                 }
             }.padding(.horizontal, 12).padding(.vertical, 6)
-                .background(FoodLogStyle.page.opacity(0.96), in: RoundedRectangle(cornerRadius: 16))
+                .floatingSurface(cornerRadius: 16, outlined: false, fallbackOpacity: 0.96)
         }
+        .glassGroup(spacing: 10)
     }
 
     private func map(topInset: CGFloat) -> some View {
@@ -252,9 +251,7 @@ private struct VisitedPlacesContent: View {
                             .foregroundStyle(FoodLogStyle.forest)
                             .frame(width: 44, height: 44)
                     }
-                    .background(FoodLogStyle.page, in: Circle())
-                    .overlay { Circle().strokeBorder(FoodLogStyle.sage, lineWidth: 1) }
-                    .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+                    .floatingCircle()
                     .disabled(location.isLoading)
                     .accessibilityLabel("현재 위치").accessibilityIdentifier("현재 위치")
 
@@ -263,31 +260,43 @@ private struct VisitedPlacesContent: View {
                             .foregroundStyle(mapped.isEmpty ? Color.secondary : FoodLogStyle.forest)
                             .frame(width: 44, height: 44)
                     }
-                    .background(FoodLogStyle.page, in: Circle())
-                    .overlay { Circle().strokeBorder(FoodLogStyle.sage, lineWidth: 1) }
-                    .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+                    .floatingCircle()
                     .disabled(mapped.isEmpty)
                     .accessibilityLabel("전체 가게")
 
                     Spacer(minLength: 0)
                     newVisitButton
-                        .shadow(color: .black.opacity(0.16), radius: 8, y: 3)
-                }.font(.subheadline.weight(.medium))
+                }
+                .font(.subheadline.weight(.medium))
+                .glassGroup(spacing: 12)
             }
             .padding(.horizontal, 16).padding(.vertical, 12)
         }
     }
 
-    private var newVisitButton: some View {
-        Button { adding = true } label: {
-            Label("방문 기록", systemImage: "plus").font(.subheadline.weight(.semibold))
-                .padding(.horizontal, 16).frame(minHeight: 44)
-                .foregroundStyle(.white).background(FoodLogStyle.action, in: Capsule())
-        }.accessibilityLabel("방문 기록 추가")
+    @ViewBuilder private var newVisitButton: some View {
+        if #available(iOS 26, *) {
+            Button { adding = true } label: {
+                Label("방문 기록", systemImage: "plus").font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 4).frame(minHeight: 36)
+            }
+            .buttonStyle(.glassProminent)
+            .tint(FoodLogStyle.action)
+            .accessibilityLabel("방문 기록 추가")
+        } else {
+            Button { adding = true } label: {
+                Label("방문 기록", systemImage: "plus").font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 16).frame(minHeight: 44)
+                    .foregroundStyle(.white).background(FoodLogStyle.action, in: Capsule())
+            }
+            .shadow(color: .black.opacity(0.16), radius: 8, y: 3)
+            .accessibilityLabel("방문 기록 추가")
+        }
     }
 
     private var placeList: some View {
-        ScrollView {
+        let listPlaces = filteredListPlaces
+        return ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
                 if !places.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
@@ -327,7 +336,7 @@ private struct VisitedPlacesContent: View {
                 JournalSectionHeading(title: "다녀온 곳과 저장한 가게", detail: listSort.rawValue)
                 if places.isEmpty {
                     JournalEmptyView(title: "기억하고 싶은 가게부터", message: "검색으로 가게를 확인하고 나만의 기록을 남겨 보세요.", systemImage: "map")
-                } else if filteredListPlaces.isEmpty {
+                } else if listPlaces.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
                         JournalEmptyView(title: "조건에 맞는 가게가 없어요", message: "검색어나 필터를 바꾸면 저장한 가게를 다시 볼 수 있어요.", systemImage: "magnifyingglass")
                         Button("검색·필터 초기화") {
@@ -340,7 +349,7 @@ private struct VisitedPlacesContent: View {
                         .frame(minHeight: 44)
                     }
                 }
-                ForEach(filteredListPlaces) { place in
+                ForEach(listPlaces) { place in
                     Button { selectedID = place.id } label: {
                         if let photoSummary = photoSummaries[place.id] {
                             magazineCard(place, photo: photoSummary)
@@ -362,7 +371,8 @@ private struct VisitedPlacesContent: View {
             for place in places where place.latestVisit != nil {
                 guard let pick = RepresentativePhoto.pick(visits: byRestaurant[place.id] ?? [],
                                                           photos: { (try? store.photos(for: $0)) ?? [] }),
-                      let image = UIImage(data: pick.photo.data) else { continue }
+                      let image = await VisitPhotoDecoder.image(id: pick.photo.id, data: pick.photo.data, maxPixel: 900) else { continue }
+                if Task.isCancelled { return }
                 loaded[place.id] = VisitPhotoSummary(image: image, count: pick.count)
             }
             photoSummaries = loaded
@@ -462,4 +472,37 @@ private struct RestaurantMapSheet: View {
 private struct MapHeaderHeight: PreferenceKey {
     static var defaultValue: CGFloat { 0 }
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+// Liquid Glass on iOS 26+, the cream Editorial Journal surface on earlier systems.
+private extension View {
+    @ViewBuilder func floatingSurface(cornerRadius: CGFloat, outlined: Bool = true, fallbackOpacity: Double = 1) -> some View {
+        if #available(iOS 26, *) {
+            glassEffect(.regular, in: .rect(cornerRadius: cornerRadius))
+        } else {
+            background(FoodLogStyle.page.opacity(fallbackOpacity), in: RoundedRectangle(cornerRadius: cornerRadius))
+                .overlay {
+                    if outlined { RoundedRectangle(cornerRadius: cornerRadius).strokeBorder(FoodLogStyle.sage, lineWidth: 1) }
+                }
+                .shadow(color: .black.opacity(outlined ? 0.08 : 0), radius: 12, y: 4)
+        }
+    }
+
+    @ViewBuilder func floatingCircle() -> some View {
+        if #available(iOS 26, *) {
+            glassEffect(.regular.interactive(), in: .circle)
+        } else {
+            background(FoodLogStyle.page, in: Circle())
+                .overlay { Circle().strokeBorder(FoodLogStyle.sage, lineWidth: 1) }
+                .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+        }
+    }
+
+    @ViewBuilder func glassGroup(spacing: CGFloat) -> some View {
+        if #available(iOS 26, *) {
+            GlassEffectContainer(spacing: spacing) { self }
+        } else {
+            self
+        }
+    }
 }

@@ -280,9 +280,11 @@ struct RestaurantDetailView: View {
             for visit in visits {
                 guard let items = try? store.photos(for: visit.id) else { continue }
                 total += items.count
-                if let first = items.first, let image = UIImage(data: first.data) {
+                if let first = items.first,
+                   let image = await VisitPhotoDecoder.image(id: first.id, data: first.data, maxPixel: 240) {
                     summaries[visit.id] = VisitPhotoSummary(image: image, count: items.count)
                 }
+                if Task.isCancelled { return }
             }
             photoSummaries = summaries
             totalPhotoCount = total

@@ -62,6 +62,70 @@ struct VisitPhotoSummary {
     let count: Int
 }
 
+/// Off-main image decoding with a bounded in-memory cache, keyed by photo id and pixel size.
+enum VisitPhotoDecoder {
+    private nonisolated(unsafe) static let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 120
+        cache.totalCostLimit = 48 * 1024 * 1024
+        return cache
+    }()
+
+    static func cached(id: UUID, maxPixel: Int) -> UIImage? {
+        cache.object(forKey: key(id, maxPixel))
+    }
+
+    static func image(id: UUID, data: Data, maxPixel: Int) async -> UIImage? {
+        if let hit = cached(id: id, maxPixel: maxPixel) { return hit }
+        let image = await Task.detached(priority: .userInitiated) { decode(data, maxPixel: maxPixel) }.value
+        if let image, let cg = image.cgImage {
+            cache.setObject(image, forKey: key(id, maxPixel), cost: cg.bytesPerRow * cg.height)
+        }
+        return image
+    }
+
+    /// Orientation-applied, downsampled decode; safe to call from any thread.
+    nonisolated static func decode(_ data: Data, maxPixel: Int) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixel
+              ] as CFDictionary) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+
+    private static func key(_ id: UUID, _ maxPixel: Int) -> NSString { "\(id.uuidString)@\(maxPixel)" as NSString }
+}
+
+/// Shows a photo decoded in the background; renders a neutral placeholder meanwhile.
+struct DecodedPhotoImage: View {
+    let id: UUID
+    let data: Data
+    let maxPixel: Int
+    var contentMode: ContentMode = .fill
+    @State private var image: UIImage?
+    @State private var failed = false
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().aspectRatio(contentMode: contentMode)
+            } else if failed {
+                Image(systemName: "photo.badge.exclamationmark").foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Color.secondary.opacity(0.12)
+            }
+        }
+        .task(id: id) {
+            if let hit = VisitPhotoDecoder.cached(id: id, maxPixel: maxPixel) { image = hit; return }
+            image = await VisitPhotoDecoder.image(id: id, data: data, maxPixel: maxPixel)
+            failed = image == nil
+        }
+    }
+}
+
 struct VisitPhotoThumbnail: View {
     let summary: VisitPhotoSummary
     var size: CGFloat = 60
@@ -90,11 +154,9 @@ struct VisitPhotoThumbnail: View {
 
 struct VisitPhotoStrip: View {
     @ViewBuilder private func thumbnail(_ photo: VisitPhotoDraft, size: CGFloat) -> some View {
-        if let image = UIImage(data: photo.data) {
-            Image(uiImage: image).resizable().scaledToFill()
-                .frame(width: size, height: size).clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 16))
-        }
+        DecodedPhotoImage(id: photo.id, data: photo.data, maxPixel: 320)
+            .frame(width: size, height: size).clipped()
+            .clipShape(RoundedRectangle(cornerRadius: 16))
     }
     let photos: [VisitPhotoDraft]
     var onRemove: ((UUID) -> Void)?
@@ -144,24 +206,19 @@ struct VisitPhotoStrip: View {
             }.padding(.vertical, 4)
         }
         .fullScreenCover(isPresented: Binding(get: { croppingID != nil }, set: { if !$0 { croppingID = nil } })) {
-            if let id = croppingID, let photo = photos.first(where: { $0.id == id }), let image = UIImage(data: photo.data) {
-                PhotoCropSheet(image: image) { data in onCrop?(id, data); croppingID = nil } onCancel: { croppingID = nil }
-            }
+            // Always renders something dismissible, even when the photo vanished or fails to decode.
+            PhotoCropLoader(photo: croppingID.flatMap { id in photos.first(where: { $0.id == id }) }) { id, data in
+                onCrop?(id, data); croppingID = nil
+            } onCancel: { croppingID = nil }
         }
         .sheet(isPresented: Binding(get: { selectedID != nil }, set: { if !$0 { selectedID = nil } })) {
             NavigationStack {
                 VStack(spacing: 12) {
                     TabView(selection: Binding(get: { selectedID ?? photos.first?.id ?? UUID() }, set: { selectedID = $0 })) {
                         ForEach(Array(photos.enumerated()), id: \.element.id) { index, photo in
-                            Group {
-                                if let image = UIImage(data: photo.data) {
-                                    Image(uiImage: image)
-                                        .resizable()
-                                        .scaledToFit()
-                                        .padding(.horizontal, 12)
-                                        .accessibilityLabel("선택한 첨부 사진 \(index + 1)")
-                                }
-                            }
+                            DecodedPhotoImage(id: photo.id, data: photo.data, maxPixel: 1600, contentMode: .fit)
+                                .padding(.horizontal, 12)
+                                .accessibilityLabel("선택한 첨부 사진 \(index + 1)")
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .tag(photo.id)
                         }
@@ -227,6 +284,7 @@ struct PhotoCropSheet: View {
     @State private var offset: CGSize = .zero   // image pixels
     @State private var baseOffset: CGSize = .zero
     @State private var error: String?
+    @State private var applying = false
     private var pixelSize: CGSize { CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale) }
 
     var body: some View {
@@ -281,10 +339,14 @@ struct PhotoCropSheet: View {
             HStack(spacing: 12) {
                 Button("취소", action: onCancel).buttonStyle(CropButtonStyle(filled: false))
                 Button("초기화", action: reset).buttonStyle(CropButtonStyle(filled: false))
-                Button("적용") {
-                    do { onApply(try PhotoCrop.crop(image, aspect: aspect, zoom: zoom, offset: offset)) }
-                    catch { self.error = error.localizedDescription }
-                }.buttonStyle(CropButtonStyle(filled: true))
+                Button {
+                    apply()
+                } label: {
+                    if applying { ProgressView().tint(FoodLogStyle.dock) } else { Text("적용") }
+                }
+                .buttonStyle(CropButtonStyle(filled: true))
+                .disabled(applying)
+                .accessibilityLabel(applying ? "사진 자르는 중" : "적용")
             }
             .padding(.horizontal, 24).padding(.bottom, 12)
         }
@@ -295,6 +357,22 @@ struct PhotoCropSheet: View {
     private func settle() {
         offset = PhotoCrop.clampedOffset(imageSize: pixelSize, aspect: aspect, zoom: zoom, offset: offset)
         baseOffset = offset
+    }
+    private func apply() {
+        guard !applying else { return }
+        applying = true; error = nil
+        let image = image, aspect = aspect, zoom = zoom, offset = offset
+        Task {
+            do {
+                let data = try await Task.detached(priority: .userInitiated) {
+                    try PhotoCrop.crop(image, aspect: aspect, zoom: zoom, offset: offset)
+                }.value
+                onApply(data)
+            } catch {
+                self.error = error.localizedDescription
+            }
+            applying = false
+        }
     }
     private func reset() { zoom = 1; baseZoom = 1; offset = .zero; baseOffset = .zero }
 }
@@ -308,5 +386,46 @@ private struct CropButtonStyle: ButtonStyle {
             .frame(maxWidth: .infinity, minHeight: 48)
             .background(filled ? Color(red: 0.894, green: 0.929, blue: 0.878) : Color.white.opacity(0.14), in: Capsule())
             .opacity(configuration.isPressed ? 0.7 : 1)
+    }
+}
+
+/// Decodes the photo off-main before cropping; a failed decode shows an error with a way out.
+struct PhotoCropLoader: View {
+    let photo: VisitPhotoDraft?
+    let onApply: (UUID, Data) -> Void
+    let onCancel: () -> Void
+    @State private var image: UIImage?
+    @State private var failed = false
+    var body: some View {
+        Group {
+            if let photo, let image {
+                PhotoCropSheet(image: image, onApply: { onApply(photo.id, $0) }, onCancel: onCancel)
+            } else if failed || photo == nil {
+                VStack(spacing: 16) {
+                    Image(systemName: "photo.badge.exclamationmark").font(.largeTitle).foregroundStyle(.white.opacity(0.8))
+                        .accessibilityHidden(true)
+                    Text("이 사진을 불러오지 못했어요.").font(.headline).foregroundStyle(.white)
+                    Text("사진을 삭제하고 다시 추가해 주세요.").font(.subheadline).foregroundStyle(.white.opacity(0.7))
+                    Button("닫기", action: onCancel).buttonStyle(CropButtonStyle(filled: true)).padding(.horizontal, 48)
+                        .accessibilityIdentifier("사진 자르기 닫기")
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ProgressView().tint(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .background(Color.black.ignoresSafeArea())
+        .environment(\.colorScheme, .dark)
+        .task(id: photo?.id) {
+            guard let photo else { return }
+            // Full resolution for cropping; not cached to keep the bounded cache for thumbnails.
+            let data = photo.data
+            image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                guard let decoded = UIImage(data: data) else { return nil }
+                return decoded.preparingForDisplay() ?? decoded
+            }.value
+            failed = image == nil
+        }
     }
 }
