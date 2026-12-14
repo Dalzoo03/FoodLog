@@ -96,7 +96,7 @@ struct DetectionView: View {
                             .swipeActions { Button("삭제", role: .destructive) { store.context.delete(zone); try? store.context.save() } }
                     }
                 } header: { Text("어디서든 식사 감지") } footer: {
-                    Text("한 곳에 20분~4시간 머문 뒤 떠나면 주변 가게 후보로 \"식사하셨나요?\"를 물어요. 위치 ‘항상’ 허용이 필요하고, 머문 위치는 이 기기에만 저장해요. 무시한 위치는 밀어서 지울 수 있어요.")
+                    Text("한 곳에 20분~4시간 머문 뒤 떠나면 주변 가게 후보로 \"식사하셨나요?\"를 물어요. 위치 ‘항상’ 허용이 필요해요. 체류 기록은 기기에 저장하며, 확인 화면을 열 때 주변 공공데이터 후보 조회에만 좌표를 전송해요. 무시한 위치는 밀어서 지울 수 있어요.")
                 }
                 Section("지역 이벤트 진단") {
                     Text(detection.lastEvent).font(.subheadline)

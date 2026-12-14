@@ -8,14 +8,16 @@ enum CandidatePolicy {
         let c = calendar.dateComponents([.era, .year, .month, .day], from: date)
         return "\(c.era ?? 0)-\(c.year ?? 0)-\(c.month ?? 0)-\(c.day ?? 0)"
     }
-    static func allowsNotification(candidate: VisitCandidate, attempts: [NotificationAttempt], visits: [Visit], now: Date, calendar: Calendar) -> Bool {
+    static func allowsNotification(candidate: VisitCandidate, attempts: [NotificationAttempt], visits: [Visit], now: Date, calendar: Calendar, otherAlertsToday: Int = 0) -> Bool {
         let hour = calendar.component(.hour, from: now)
         guard candidate.status == "pending", now.timeIntervalSince(candidate.detectedAt) < expiryInterval,
               hour >= 8, hour < 22,
               !attempts.contains(where: { $0.candidateID == candidate.id }) else { return false }
         let today = dayKey(now, calendar: calendar)
         // Count in the current zone as well so switching zones cannot reset today's budget.
-        guard attempts.filter({ $0.localDateKey == today || calendar.isDate($0.reservedAt, inSameDayAs: now) }).count < 3 else { return false }
+        // Dwell prompts (otherAlertsToday) share the same 3-per-day budget.
+        let regionToday = attempts.filter({ $0.localDateKey == today || calendar.isDate($0.reservedAt, inSameDayAs: now) }).count
+        guard regionToday + otherAlertsToday < 3 else { return false }
         guard !attempts.contains(where: {
             $0.restaurantID == candidate.proposedRestaurantID && now.timeIntervalSince($0.reservedAt) < 12 * 3600
         }) else { return false }

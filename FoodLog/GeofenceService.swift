@@ -106,7 +106,8 @@ struct DwellRoute: Identifiable { let id: UUID }
                 return
             }
             lastEvent = (simulated ? "모의 체류 저장 · " : "체류 저장 · ") + Date.now.formatted(date: .omitted, time: .shortened)
-            Task { await notifyDwell(event.id) }
+            // Simulated stays are saved for review but never fire a real local notification.
+            if !simulated { Task { await notifyDwell(event.id) } }
         } catch { errorMessage = "체류 기록을 저장하지 못했어요." }
     }
     #if DEBUG
@@ -117,11 +118,15 @@ struct DwellRoute: Identifiable { let id: UUID }
                                 arrivalDate: .now.addingTimeInterval(-25 * 60), departureDate: .now), simulated: true)
     }
     #endif
+    /// Dwell prompts sent today; region alerts count these against the shared 3-per-day budget.
+    private func dwellAlertDates(on now: Date, calendar: Calendar) -> [Date] {
+        (UserDefaults.standard.array(forKey: Self.dwellNotificationDatesKey) as? [Date] ?? []).filter { calendar.isDate($0, inSameDayAs: now) }
+    }
     private func notifyDwell(_ id: UUID) async {
         let settings = await notifications.notificationSettings()
         guard [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus) else { return }
         let calendar = Calendar.current, now = Date.now
-        let dates = (UserDefaults.standard.array(forKey: Self.dwellNotificationDatesKey) as? [Date] ?? []).filter { calendar.isDate($0, inSameDayAs: now) }
+        let dates = dwellAlertDates(on: now, calendar: calendar)
         let regionAlerts = ((try? store.attempts()) ?? []).filter { calendar.isDate($0.reservedAt, inSameDayAs: now) }.count
         guard DwellPolicy.allowsNotification(now: now, earlierToday: dates.count + regionAlerts, calendar: calendar) else { return }
         UserDefaults.standard.set(dates + [now], forKey: Self.dwellNotificationDatesKey)
@@ -204,7 +209,8 @@ struct DwellRoute: Identifiable { let id: UUID }
         do {
             guard let candidate = try store.candidates().first(where: { $0.id == candidateID && $0.status == "pending" && !$0.isSimulated }),
                   let place = try store.restaurants().first(where: { $0.id == candidate.proposedRestaurantID && $0.monitoringEnabled }),
-                  let attempt = try store.reserveNotification(candidateID: candidateID) else { return }
+                  let attempt = try store.reserveNotification(candidateID: candidateID,
+                                                             otherAlertsToday: dwellAlertDates(on: .now, calendar: .current).count) else { return }
             let attemptID = attempt.id
             let content = UNMutableNotificationContent()
             content.title = "방문 기록을 남길까요?"

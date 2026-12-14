@@ -216,10 +216,10 @@ import Observation
             if let item = try candidates().first(where: { $0.id == candidateID && $0.status == "pending" }) { item.status = "dismissed" }
         }
     }
-    func reserveNotification(candidateID: UUID, now: Date = .now, calendar: Calendar = .current) throws -> NotificationAttempt? {
+    func reserveNotification(candidateID: UUID, now: Date = .now, calendar: Calendar = .current, otherAlertsToday: Int = 0) throws -> NotificationAttempt? {
         try commit {
             guard let candidate = try candidates().first(where: { $0.id == candidateID }),
-                  CandidatePolicy.allowsNotification(candidate: candidate, attempts: try attempts(), visits: try visits(), now: now, calendar: calendar) else { return nil }
+                  CandidatePolicy.allowsNotification(candidate: candidate, attempts: try attempts(), visits: try visits(), now: now, calendar: calendar, otherAlertsToday: otherAlertsToday) else { return nil }
             let attempt = NotificationAttempt(candidate: candidate, now: now, calendar: calendar)
             context.insert(attempt)
             return attempt
