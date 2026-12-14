@@ -105,10 +105,16 @@ private struct VisitedPlacesContent: View {
                             VStack(spacing: 0) {
                                 ScrollView { compactHeader.padding(16) }
                                     .frame(height: min(180, proxy.size.height * 0.35))
-                                map(topInset: 0)
+                                mapCanvas(topInset: 0).safeAreaInset(edge: .bottom, spacing: 0) { mapControls }
                             }
                         } else {
-                            map(topInset: headerHeight).overlay(alignment: .top) { measuredHeader }
+                            // Edge-to-edge: the map fills behind the status bar and tab bar; header and controls float
+                            // above it inside the safe area. The map's content inset keeps pins clear of the header.
+                            ZStack {
+                                mapCanvas(topInset: proxy.safeAreaInsets.top + headerHeight).ignoresSafeArea()
+                            }
+                            .overlay(alignment: .top) { measuredHeader }
+                            .safeAreaInset(edge: .bottom, spacing: 0) { mapControls }
                         }
                     }.onPreferenceChange(MapHeaderHeight.self) { headerHeight = $0 }
                 } else {
@@ -215,11 +221,13 @@ private struct VisitedPlacesContent: View {
         .glassGroup(spacing: 10)
     }
 
-    private func map(topInset: CGFloat) -> some View {
+    private func mapCanvas(topInset: CGFloat) -> some View {
         NaverDiaryMap(camera: $camera, groups: pinGroups, selectedRestaurantID: selectedID, topContentInset: topInset,
                       userCoordinate: location.authorized ? location.coordinate : nil,
                       onSelect: { selectedID = $0 }, onUserMove: { location.cancel() })
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+    }
+
+    private var mapControls: some View {
             VStack(alignment: .leading, spacing: 10) {
                 if hasMapBanner {
                     VStack(alignment: .leading, spacing: 8) {
@@ -273,7 +281,6 @@ private struct VisitedPlacesContent: View {
                 .glassGroup(spacing: 12)
             }
             .padding(.horizontal, 16).padding(.vertical, 12)
-        }
     }
 
     @ViewBuilder private var newVisitButton: some View {
