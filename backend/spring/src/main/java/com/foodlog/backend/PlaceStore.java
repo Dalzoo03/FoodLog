@@ -63,17 +63,41 @@ public class PlaceStore {
     }
 
     public List<PublicPlace> search(String query, boolean includeClosed) {
+        return search(query, includeClosed, null, null);
+    }
+
+    /** Radii (km) tried in order when the caller sends a location; null = no box (whole country). */
+    private static final Double[] NEARBY_RADII_KM = {3.0, 15.0, 60.0, null};
+    private static final int LIMIT = 50;
+
+    public List<PublicPlace> search(String query, boolean includeClosed, Double lat, Double lon) {
         if (query == null || query.isBlank() || query.length() > 100)
             throw new ApiException(400, "검색어를 1~100자로 입력해 주세요.");
-        var sql = new StringBuilder("SELECT * FROM (SELECT * FROM public_place WHERE 1=1");
-        var args = new ArrayList<Object>();
-        if (!includeClosed) sql.append(" AND business_status='OPEN'");
+        validateCoordinates(lat, lon);
         var tokens = java.util.Arrays.stream(query.strip().toLowerCase(java.util.Locale.ROOT).split("\\s+")).toList();
+        if (lat == null) return relevanceSearch(tokens, includeClosed);
+        // Nearest first: widen a bounding box until it holds a full page, so common words ("카페") stay inside
+        // a few km of index range and rare ones still reach the whole country (docs/decisions/0006).
+        for (Double radius : NEARBY_RADII_KM) {
+            var found = nearbySearch(tokens, includeClosed, lat, lon, radius);
+            if (found.size() >= LIMIT || radius == null) return found;
+        }
+        throw new IllegalStateException("unreachable");
+    }
+
+    private static void appendFilters(StringBuilder sql, List<Object> args, List<String> tokens, boolean includeClosed) {
+        if (!includeClosed) sql.append(" AND business_status='OPEN'");
         for (String token : tokens) {
             // LIKE '%token%' is what the pg_trgm GIN index on search_text accelerates (3+ char tokens).
             sql.append(" AND search_text LIKE ? ESCAPE '\\'");
             args.add("%" + token.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%");
         }
+    }
+
+    private List<PublicPlace> relevanceSearch(List<String> tokens, boolean includeClosed) {
+        var sql = new StringBuilder("SELECT * FROM (SELECT * FROM public_place WHERE 1=1");
+        var args = new ArrayList<Object>();
+        appendFilters(sql, args, tokens, includeClosed);
         // Relevance: more query tokens in the name first, then names starting with the first token, then shorter names.
         // Address-only matches (e.g. "성수" in 성수동) still appear, after the name matches.
         // Filter first in a subquery so the ranking expressions run only on matching rows.
@@ -82,14 +106,40 @@ public class PlaceStore {
             sql.append(i == 0 ? "" : " + ").append("CASE WHEN strpos(lower(name), ?) > 0 THEN 1 ELSE 0 END");
             args.add(tokens.get(i));
         }
-        sql.append(") DESC, CASE WHEN strpos(lower(name), ?) = 1 THEN 0 ELSE 1 END, LENGTH(name), name, address, id LIMIT 50");
+        sql.append(") DESC, CASE WHEN strpos(lower(name), ?) = 1 THEN 0 ELSE 1 END, LENGTH(name), name, address, id LIMIT " + LIMIT);
         args.add(tokens.getFirst());
-        // Trigram index lookup; 1-2 character tokens cannot use it and fall back to a scan (see docs/decisions/0004).
-        return db.query(sql.toString(), (r, n) -> publicPlace(r), args.toArray());
+        // 1-2 character tokens cannot use the trigram index; they run as a parallel scan (~80 ms, docs/decisions/0006).
+        return db.query(sql.toString(), (r, n) -> publicPlace(r, null, null), args.toArray());
+    }
+
+    private List<PublicPlace> nearbySearch(List<String> tokens, boolean includeClosed, double lat, double lon, Double radiusKm) {
+        var sql = new StringBuilder("SELECT * FROM public_place WHERE 1=1");
+        var args = new ArrayList<Object>();
+        appendFilters(sql, args, tokens, includeClosed);
+        double cos = Math.cos(Math.toRadians(lat));
+        if (radiusKm != null) {
+            double dLat = radiusKm / 111.32, dLon = radiusKm / (111.32 * Math.max(cos, 0.01));
+            // Box for the (latitude, longitude) index, then the circle so a box corner never beats a nearer row outside it.
+            sql.append(" AND latitude IS NOT NULL AND longitude IS NOT NULL AND latitude BETWEEN ? AND ? AND longitude BETWEEN ? AND ?")
+               .append(" AND (latitude-?)^2 + ((longitude-?)*?)^2 <= ?");
+            args.addAll(List.of(lat - dLat, lat + dLat, lon - dLon, lon + dLon, lat, lon, cos, dLat * dLat));
+        }
+        // Equirectangular distance is monotonic enough for ordering at city scale; the response carries Haversine metres.
+        sql.append(" ORDER BY (latitude-?)^2 + ((longitude-?)*?)^2 NULLS LAST, id LIMIT " + LIMIT);
+        args.addAll(List.of(lat, lon, cos));
+        return db.query(sql.toString(), (r, n) -> publicPlace(r, lat, lon), args.toArray());
+    }
+
+    static Integer distanceMeters(Double fromLat, Double fromLon, Double toLat, Double toLon) {
+        if (fromLat == null || fromLon == null || toLat == null || toLon == null) return null;
+        double p1 = Math.toRadians(fromLat), p2 = Math.toRadians(toLat);
+        double dp = p2 - p1, dl = Math.toRadians(toLon - fromLon);
+        double a = Math.sin(dp / 2) * Math.sin(dp / 2) + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) * Math.sin(dl / 2);
+        return (int) Math.round(2 * 6_371_008.8 * Math.asin(Math.min(1, Math.sqrt(a))));
     }
 
     public PublicPlace publicPlace(UUID id) {
-        return db.query("SELECT * FROM public_place WHERE id=?", (r,n) -> publicPlace(r), id)
+        return db.query("SELECT * FROM public_place WHERE id=?", (r,n) -> publicPlace(r, null, null), id)
                 .stream().findFirst().orElseThrow(() -> new ApiException(404, "공공 장소를 찾지 못했어요."));
     }
 
@@ -177,12 +227,14 @@ public class PlaceStore {
         if (db.update("DELETE FROM visit WHERE id=?", id) == 0) throw new ApiException(404, "방문 기록을 찾지 못했어요.");
     }
 
-    private static PublicPlace publicPlace(ResultSet r) throws SQLException {
+    private static PublicPlace publicPlace(ResultSet r, Double fromLat, Double fromLon) throws SQLException {
+        var lat = r.getObject("latitude", Double.class);
+        var lon = r.getObject("longitude", Double.class);
         return new PublicPlace(r.getObject("id", UUID.class), Source.valueOf(r.getString("source")),
                 r.getString("district_code"), r.getString("management_id"), r.getString("name"),
-                r.getString("address"), r.getString("category"), r.getObject("latitude", Double.class),
-                r.getObject("longitude", Double.class), BusinessStatus.valueOf(r.getString("business_status")),
-                r.getString("source_updated_at"));
+                r.getString("address"), r.getString("category"), lat, lon,
+                BusinessStatus.valueOf(r.getString("business_status")), r.getString("source_updated_at"),
+                distanceMeters(fromLat, fromLon, lat, lon));
     }
     private static Restaurant restaurant(ResultSet r) throws SQLException {
         return new Restaurant(r.getObject("id", UUID.class), r.getString("origin"),

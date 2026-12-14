@@ -47,6 +47,7 @@ struct VisitRow: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(name).font(.headline).foregroundStyle(FoodLogStyle.ink)
                 if !visit.memo.isEmpty { Text(visit.memo).font(.subheadline).foregroundStyle(.secondary).lineLimit(3) }
+                VisitDetailChips(companions: visit.companions, menu: visit.menu)
                 HStack(spacing: 8) {
                     Text(visit.formatted(.dateTime.year().month(.abbreviated).day().hour().minute())).font(.caption).foregroundStyle(.secondary)
                     if let photoSummary, textSize.isAccessibilitySize {
@@ -331,6 +332,12 @@ struct VisitDetailView: View {
             if !photos.isEmpty {
                 Section("음식 사진") {
                     VisitPhotoStrip(photos: photos.map { VisitPhotoDraft(id: $0.id, data: $0.data) })
+                }
+            }
+            if !visit.companions.isEmpty || !visit.menu.isEmpty {
+                Section("이날의 식탁") {
+                    if !visit.companions.isEmpty { LabeledContent { Text(visit.companions).foregroundStyle(FoodLogStyle.ink) } label: { Label("누구랑", systemImage: "person.2") } }
+                    if !visit.menu.isEmpty { LabeledContent { Text(visit.menu).foregroundStyle(FoodLogStyle.ink) } label: { Label("먹은 메뉴", systemImage: "fork.knife") } }
                 }
             }
             if !visit.memo.isEmpty { Section("이날의 메모") { Text(visit.memo).font(.body).lineSpacing(6).padding(.vertical, 8).textSelection(.enabled) } }

@@ -19,10 +19,10 @@ struct RestaurantEditor: View {
     @State private var error: String?
     @State private var discard = false
 
-    init(place: Restaurant? = nil, onSaved: ((UUID) -> Void)? = nil) {
+    init(place: Restaurant? = nil, name: String = "", onSaved: ((UUID) -> Void)? = nil) {
         self.place = place; self.onSaved = onSaved
         _id = State(initialValue: place?.id ?? UUID())
-        _name = State(initialValue: place?.name ?? "")
+        _name = State(initialValue: place?.name ?? name)
         _address = State(initialValue: place?.address ?? "")
         _latitude = State(initialValue: place?.latitude.map { String($0) } ?? "")
         _longitude = State(initialValue: place?.longitude.map { String($0) } ?? "")
@@ -205,6 +205,11 @@ struct VisitEditor: View {
     @State private var restaurantID: UUID?
     @State private var visitedAt: Date
     @State private var memo: String
+    @State private var companions: String
+    @State private var menu: String
+    @State private var searchingPlace = false
+    @State private var ownNameAfterSearch: String?
+    @State private var newRestaurantName = ""
     @State private var initialRestaurantID: UUID?
     @State private var initialVisitedAt: Date
     @State private var initialMemo: String
@@ -230,6 +235,8 @@ struct VisitEditor: View {
         _restaurantID = State(initialValue: startRestaurantID)
         _visitedAt = State(initialValue: startVisitedAt)
         _memo = State(initialValue: startMemo)
+        _companions = State(initialValue: visit?.companions ?? "")
+        _menu = State(initialValue: visit?.menu ?? "")
         _initialRestaurantID = State(initialValue: startRestaurantID)
         _initialVisitedAt = State(initialValue: startVisitedAt)
         _initialMemo = State(initialValue: startMemo)
@@ -242,6 +249,7 @@ struct VisitEditor: View {
         restaurantID != initialRestaurantID
             || abs(visitedAt.timeIntervalSince(initialVisitedAt)) > 1
             || memo != initialMemo
+            || companions != (visit?.companions ?? "") || menu != (visit?.menu ?? "")
             || photos.map(\.id) != initialPhotoIDs
             || importingPhotos
     }
@@ -311,13 +319,22 @@ struct VisitEditor: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("가게 선택")
-                    Button { addingRestaurant = true } label: {
-                        Label("새 가게 등록", systemImage: "plus").font(.subheadline.weight(.semibold)).foregroundStyle(FoodLogStyle.forest)
+                    HStack(spacing: 16) {
+                        Button { searchingPlace = true } label: {
+                            Label("음식점 검색", systemImage: "magnifyingglass").font(.subheadline.weight(.semibold)).foregroundStyle(FoodLogStyle.forest)
+                        }
+                        .accessibilityIdentifier("방문 기록 음식점 검색")
+                        Button { newRestaurantName = ""; addingRestaurant = true } label: {
+                            Label("새 가게 등록", systemImage: "plus").font(.subheadline.weight(.semibold)).foregroundStyle(FoodLogStyle.forest)
+                        }
                     }
                     .frame(minHeight: 44)
                     DatePicker("방문일", selection: $visitedAt, in: ...Date.now)
                         .environment(\.timeZone, visit?.recordedTimeZone ?? .current)
                         .editorialCard()
+
+                    VisitDetailField(title: "누구랑", systemImage: "person.2", placeholder: "예: 엄마, 회사 동료", text: $companions)
+                    VisitDetailField(title: "먹은 메뉴", systemImage: "fork.knife", placeholder: "예: 평양냉면, 수육", text: $menu)
 
                     Text("남기고 싶은 기억 (선택)").font(.headline).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
                     VStack(alignment: .trailing, spacing: 6) {
@@ -406,7 +423,21 @@ struct VisitEditor: View {
                     addingRestaurant = true
                 })
             }
-            .sheet(isPresented: $addingRestaurant) { RestaurantEditor(onSaved: { restaurantID = $0 }) }
+            .sheet(isPresented: $addingRestaurant) { RestaurantEditor(name: newRestaurantName, onSaved: { restaurantID = $0 }) }
+            .sheet(isPresented: $searchingPlace, onDismiss: {
+                // "직접 등록하기": continue in RestaurantEditor once the search sheet is gone, then return here.
+                if let name = ownNameAfterSearch { ownNameAfterSearch = nil; newRestaurantName = name; addingRestaurant = true }
+            }) {
+                PlaceSearchView(query: selectedRestaurant?.name ?? "", onUseOwnName: { ownNameAfterSearch = $0 }, onSelectPublicPlace: { place in
+                    // Only the public-data record is saved; NAVER results never become restaurants.
+                    do {
+                        let saved = try store.restaurantFromPublic(name: place.name, address: place.address,
+                                                                   latitude: place.validCoordinate?.latitude, longitude: place.validCoordinate?.longitude)
+                        detection.refresh()
+                        restaurantID = saved.id
+                    } catch { self.error = error.localizedDescription }
+                })
+            }
         }
     }
     private func save() {
@@ -414,14 +445,62 @@ struct VisitEditor: View {
         saving = true
         do {
             if let candidate {
-                _ = try store.confirm(candidateID: candidate.id, restaurantID: restaurantID, visitedAt: visitedAt, memo: memo, photos: photos)
+                _ = try store.confirm(candidateID: candidate.id, restaurantID: restaurantID, visitedAt: visitedAt, memo: memo, photos: photos,
+                                     companions: companions, menu: menu)
                 detection.cancelNotification(candidateID: candidate.id)
             } else {
-                _ = try store.saveVisit(id: id, restaurantID: restaurantID, visitedAt: visitedAt, memo: memo, photos: photos)
+                _ = try store.saveVisit(id: id, restaurantID: restaurantID, visitedAt: visitedAt, memo: memo, photos: photos,
+                                        companions: companions, menu: menu)
             }
             dismiss()
             onSaved?()
         } catch { self.error = error.localizedDescription; saving = false }
+    }
+}
+
+/// Rounded single-line input card used for 누구랑 / 먹은 메뉴.
+private struct VisitDetailField: View {
+    let title: String
+    let systemImage: String
+    let placeholder: String
+    @Binding var text: String
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: systemImage).font(.body.weight(.semibold)).foregroundStyle(FoodLogStyle.forest)
+                .frame(width: 32, height: 32).background(FoodLogStyle.forest.opacity(0.1), in: Circle())
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.caption).foregroundStyle(.secondary)
+                TextField(placeholder, text: $text).font(.body).foregroundStyle(FoodLogStyle.ink)
+                    .submitLabel(.done)
+                    .onChange(of: text) { _, value in if value.count > 200 { text = String(value.prefix(200)) } }
+                    .accessibilityLabel(title).accessibilityIdentifier(title)
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .background(FoodLogStyle.paper, in: RoundedRectangle(cornerRadius: 18))
+        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(FoodLogStyle.forest.opacity(0.12)) }
+    }
+}
+
+/// "누구랑 · 메뉴" chips, shown only for fields the user filled in.
+struct VisitDetailChips: View {
+    let companions: String
+    let menu: String
+    var body: some View {
+        if !companions.isEmpty || !menu.isEmpty {
+            HStack(spacing: 6) {
+                if !companions.isEmpty { chip(companions, "person.2.fill", label: "함께한 사람") }
+                if !menu.isEmpty { chip(menu, "fork.knife", label: "먹은 메뉴") }
+            }
+        }
+    }
+    private func chip(_ text: String, _ icon: String, label: String) -> some View {
+        Label(text, systemImage: icon).font(.caption.weight(.medium)).lineLimit(1)
+            .foregroundStyle(FoodLogStyle.forest)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(FoodLogStyle.forest.opacity(0.08), in: Capsule())
+            .accessibilityLabel("\(label): \(text)")
     }
 }
 

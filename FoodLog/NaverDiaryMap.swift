@@ -101,41 +101,11 @@ struct NaverDiaryMap: UIViewRepresentable {
         map.refreshAccessibilityStatus()
     }
     private func pinButton(title: String?, systemImage: String?, savedOnly: Bool, selected: Bool) -> UIButton {
-        let size: CGFloat = selected ? 54 : 46
-        let button = UIButton(frame: CGRect(x: 0, y: 0, width: size, height: size))
-        let forest = UIColor(red: 0.247, green: 0.369, blue: 0.212, alpha: 1)
-        let cream = UIColor(red: 0.988, green: 0.976, blue: 0.949, alpha: 1)
-        let darkSurface = UIColor(red: 0.102, green: 0.110, blue: 0.098, alpha: 1)
-        let lightSage = UIColor(red: 0.678, green: 0.816, blue: 0.624, alpha: 1)
-        let foregroundColor: UIColor = savedOnly ? (appearance == .dark ? lightSage : forest) : .white
-        if let title {
-            button.setTitle(title, for: .normal)
-            button.titleLabel?.font = .systemFont(ofSize: selected ? 19 : 17, weight: .bold)
-        }
-        if let systemImage {
-            let config = UIImage.SymbolConfiguration(pointSize: selected ? 18 : 16, weight: .semibold)
-            let image = UIImage(systemName: systemImage, withConfiguration: config)?
-                .withTintColor(foregroundColor, renderingMode: .alwaysOriginal)
-            button.setImage(image, for: .normal)
-        }
-        if savedOnly {
-            button.backgroundColor = appearance == .dark ? darkSurface : cream
-            button.tintColor = foregroundColor
-            button.setTitleColor(foregroundColor, for: .normal)
-            button.layer.borderColor = foregroundColor.cgColor
-            button.layer.borderWidth = selected ? 3 : 2
-        } else {
-            button.backgroundColor = forest
-            button.tintColor = foregroundColor
-            button.setTitleColor(foregroundColor, for: .normal)
-            button.layer.borderColor = (selected ? UIColor(red: 0.945, green: 0.769, blue: 0.533, alpha: 1) : UIColor.white).cgColor
-            button.layer.borderWidth = selected ? 3.5 : 2
-        }
-        button.layer.cornerRadius = size / 2
-        button.layer.shadowColor = UIColor.black.cgColor
-        button.layer.shadowOpacity = selected ? 0.35 : 0.22
-        button.layer.shadowRadius = selected ? 7 : 4
-        button.layer.shadowOffset = CGSize(width: 0, height: 2)
+        let image = PinImageCache.image(PinImageCache.Key(title: title, symbol: systemImage, savedOnly: savedOnly,
+                                                          selected: selected, dark: appearance == .dark))
+        let button = UIButton(frame: CGRect(origin: .zero, size: image.size))
+        button.setImage(image, for: .normal)
+        button.adjustsImageWhenHighlighted = false
         return button
     }
     final class Coordinator: NSObject, NMFMapViewCameraDelegate, NMFMapViewTouchDelegate, NMFMapViewRenderDelegate {
@@ -268,6 +238,59 @@ final class PinMapView: UIView {
                 pin.button.center = point
                 // Keep NAVER attribution visible and tappable even when a pin is dragged over it.
                 pin.button.isHidden = pin.button.frame.intersects(CGRect(x: 0, y: max(0, bounds.height - 38), width: 140, height: 38))
+            }
+        }
+    }
+}
+
+/// Rendered marker bitmaps, cached per style so rebuilding pins on scroll/zoom never redraws them.
+@MainActor enum PinImageCache {
+    struct Key: Hashable { let title: String?; let symbol: String?; let savedOnly: Bool; let selected: Bool; let dark: Bool }
+    private static var cache: [Key: UIImage] = [:]
+    static let olive = UIColor(red: 0x26 / 255, green: 0x3B / 255, blue: 0x25 / 255, alpha: 1)   // #263B25
+    static let cream = UIColor(red: 0xFA / 255, green: 0xF7 / 255, blue: 0xF0 / 255, alpha: 1)   // #FAF7F0
+    static let sage = UIColor(red: 0.678, green: 0.816, blue: 0.624, alpha: 1)
+
+    static func image(_ key: Key) -> UIImage {
+        if let hit = cache[key] { return hit }
+        let made = render(key)
+        cache[key] = made
+        return made
+    }
+    static var count: Int { cache.count }
+
+    private static func render(_ key: Key) -> UIImage {
+        let body: CGFloat = key.selected ? 50 : 42           // selected pins grow ~20 %
+        let ring: CGFloat = key.selected ? 5 : 0              // emphasis halo
+        let margin: CGFloat = 6                               // room for the drop shadow
+        let side = body + ring * 2 + margin * 2
+        let ink = key.savedOnly ? olive : .white
+        return UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { context in
+            let cg = context.cgContext
+            let circle = CGRect(x: margin + ring, y: margin + ring, width: body, height: body)
+            if key.selected {
+                (key.dark ? sage : olive).withAlphaComponent(0.28).setFill()
+                cg.fillEllipse(in: circle.insetBy(dx: -ring, dy: -ring))
+            }
+            cg.saveGState()
+            cg.setShadow(offset: CGSize(width: 0, height: 2), blur: key.selected ? 7 : 4,
+                         color: UIColor.black.withAlphaComponent(key.selected ? 0.32 : 0.2).cgColor)
+            (key.savedOnly ? cream : olive).setFill()
+            cg.fillEllipse(in: circle)
+            cg.restoreGState()
+            let border: CGFloat = key.savedOnly ? 2 : 2.5
+            (key.savedOnly ? olive : .white).setStroke()
+            cg.setLineWidth(border)
+            cg.strokeEllipse(in: circle.insetBy(dx: border / 2, dy: border / 2))
+            if let title = key.title {
+                let attributes: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.systemFont(ofSize: key.selected ? 19 : 16, weight: .bold), .foregroundColor: ink]
+                let size = (title as NSString).size(withAttributes: attributes)
+                (title as NSString).draw(at: CGPoint(x: circle.midX - size.width / 2, y: circle.midY - size.height / 2), withAttributes: attributes)
+            } else if let symbol = key.symbol,
+                      let glyph = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: key.selected ? 19 : 16, weight: .semibold))?
+                        .withTintColor(ink, renderingMode: .alwaysOriginal) {
+                glyph.draw(at: CGPoint(x: circle.midX - glyph.size.width / 2, y: circle.midY - glyph.size.height / 2))
             }
         }
     }
