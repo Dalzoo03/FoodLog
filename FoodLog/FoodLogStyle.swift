@@ -48,15 +48,14 @@ struct JournalEmptyView: View {
         VStack(alignment: .leading, spacing: 16) {
             Image(systemName: systemImage)
                 .font(.system(size: 32, weight: .light))
-                .foregroundStyle(FoodLogStyle.forest)
+                .foregroundStyle(FoodLogStyle.accent)
                 .frame(width: 72, height: 72)
-                .background(FoodLogStyle.sage, in: RoundedRectangle(cornerRadius: 24))
+                .background(FoodLogStyle.accent.opacity(0.12), in: Circle())
                 .accessibilityHidden(true)
-            Text(title).font(.title3.weight(.semibold)).foregroundStyle(FoodLogStyle.ink)
+            Text(title).font(.title3.weight(.semibold)).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
             Text(message).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(24).background(FoodLogStyle.paper, in: RoundedRectangle(cornerRadius: 24))
+        .editorialCard(padding: 24)
     }
 }
 
@@ -80,10 +79,8 @@ extension View {
             .background(FoodLogStyle.page)
             .listRowBackground(FoodLogStyle.paper)
     }
-    func journalCard() -> some View {
-        padding(20).frame(maxWidth: .infinity, alignment: .leading)
-            .background(FoodLogStyle.paper, in: RoundedRectangle(cornerRadius: 22))
-    }
+    /// Every list-style row in the app is a pure white card on the off-white page.
+    func journalCard() -> some View { editorialCard(padding: 20) }
 }
 
 struct JournalSearchField: View {
@@ -112,8 +109,9 @@ struct JournalSearchField: View {
         }
         .padding(.horizontal, 14)
         .frame(minHeight: 44)
-        .background(FoodLogStyle.paper, in: RoundedRectangle(cornerRadius: 14))
-        .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(FoodLogStyle.sage, lineWidth: 1) }
+        .background(FoodLogStyle.card, in: RoundedRectangle(cornerRadius: 14))
+        .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(FoodLogStyle.border, lineWidth: 1) }
+        .shadow(color: .black.opacity(0.04), radius: 6, y: 2)
     }
 }
 
@@ -128,7 +126,7 @@ struct JournalChip: View {
                 .foregroundStyle(selected ? .white : FoodLogStyle.ink)
                 .padding(.horizontal, 12)
                 .frame(minHeight: 36)
-                .background(selected ? FoodLogStyle.action : FoodLogStyle.paper, in: Capsule())
+                .background(selected ? FoodLogStyle.action : FoodLogStyle.card, in: Capsule())
                 .overlay {
                     if !selected { Capsule().strokeBorder(FoodLogStyle.sage, lineWidth: 1) }
                 }
@@ -170,5 +168,75 @@ extension View {
             .background(FoodLogStyle.card, in: RoundedRectangle(cornerRadius: 20))
             .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(FoodLogStyle.border, lineWidth: 1) }
             .shadow(color: .black.opacity(0.06), radius: 10, y: 3)
+    }
+}
+
+
+// MARK: - Brand page kit (replaces system List/Form chrome)
+
+/// Off-white scrolling page with a centered reading column.
+struct BrandPage<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) { content }
+                .frame(maxWidth: 720).padding(.horizontal, 20).padding(.vertical, 16)
+                .frame(maxWidth: .infinity)
+        }
+        .background(FoodLogStyle.page)
+    }
+}
+
+/// White card with an optional serif title and footnote.
+struct BrandCard<Content: View>: View {
+    var title: String? = nil
+    var footer: String? = nil
+    @ViewBuilder var content: Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let title { EditorialSectionTitle(title: title).padding(.top, -10) }
+            VStack(alignment: .leading, spacing: 12) { content }.editorialCard()
+            if let footer {
+                Text(footer).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 4)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+/// Label/value line used inside brand cards instead of `LabeledContent`.
+struct BrandRow: View {
+    let label: String
+    var systemImage: String? = nil
+    let value: String
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            if let systemImage { Label(label, systemImage: systemImage) } else { Text(label) }
+            Spacer(minLength: 12)
+            Text(value).foregroundStyle(FoodLogStyle.ink).multilineTextAlignment(.trailing)
+        }
+        .font(.subheadline).foregroundStyle(.secondary)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct BrandButtonStyle: ButtonStyle {
+    enum Kind { case primary, accent, secondary, destructive }
+    var kind: Kind = .primary
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        let (fg, bg): (Color, Color) = switch kind {
+        case .primary: (.white, FoodLogStyle.action)
+        case .accent: (.white, FoodLogStyle.accent)
+        case .secondary: (FoodLogStyle.forest, FoodLogStyle.sage)
+        case .destructive: (.red, Color.red.opacity(0.08))
+        }
+        configuration.label
+            .font(.headline)
+            .foregroundStyle(fg)
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .background(bg, in: RoundedRectangle(cornerRadius: 14))
+            .opacity(enabled ? (configuration.isPressed ? 0.8 : 1) : 0.4)
+            .scaleEffect(configuration.isPressed ? 0.98 : 1)
     }
 }

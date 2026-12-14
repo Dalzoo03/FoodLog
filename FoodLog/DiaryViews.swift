@@ -162,11 +162,11 @@ struct RestaurantListView: View {
                                     }
                                     VStack(alignment: .leading, spacing: 8) {
                                         rowHeaderLayout {
-                                            Text(place.name).font(.headline).foregroundStyle(FoodLogStyle.ink)
+                                            Text(place.name).font(.title3.weight(.semibold)).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
                                             if !textSize.isAccessibilitySize { Spacer() }
                                             Text(count == 0 ? "방문 전" : "\(count)회 방문")
                                                 .font(.caption.weight(.medium))
-                                                .foregroundStyle(count == 0 ? Color.secondary : FoodLogStyle.forest)
+                                                .foregroundStyle(count == 0 ? Color.secondary : FoodLogStyle.accent)
                                         }
                                         Text(place.address.isEmpty ? "주소 미등록" : place.address).font(.subheadline).foregroundStyle(.secondary)
                                         if place.monitoringEnabled || missingLocation {
@@ -223,43 +223,63 @@ struct RestaurantDetailView: View {
         return "\(visitsKey)|\(place.monitoringEnabled)|\(detection.monitoringStatus)"
     }
     var body: some View {
-        List {
-            Section {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(place.name).font(.title.bold()).foregroundStyle(FoodLogStyle.ink)
-                    if visits.contains(where: { $0.source == "simulation" }) {
-                        JournalBadge(title: "모의 기록 포함", systemImage: "testtube.2", pending: true)
-                    }
-                    if !place.address.isEmpty { Text(place.address).font(.subheadline).foregroundStyle(.secondary) }
-                    if let latest = visits.first, !latest.memo.isEmpty {
-                        Text("최근 나의 기록").font(.caption.weight(.semibold)).foregroundStyle(FoodLogStyle.forest)
-                        Text(latest.memo).font(.subheadline).foregroundStyle(FoodLogStyle.ink).lineLimit(3)
-                    }
-                }.padding(.vertical, 12)
-                LabeledContent("확정 방문", value: "\(visits.count)회")
-                if let latest = visits.first { LabeledContent("지난 방문", value: latest.formatted(.dateTime.year().month(.abbreviated).day())) }
-                Button { adding = true } label: { Label("방문 기록 추가", systemImage: "plus.circle.fill").font(.headline).padding(.vertical, 6) }
-            }
-            Section("이곳에서의 기억") {
-                if visits.isEmpty { Text("아직 확정한 방문이 없어요.").foregroundStyle(.secondary) }
-                ForEach(visits) { visit in
-                    NavigationLink { VisitDetailView(visit: visit) } label: {
-                        VisitRow(visit: visit, name: place.name, photoSummary: photoSummaries[visit.id])
+        BrandPage {
+            VStack(alignment: .leading, spacing: 12) {
+                if let hero = visits.lazy.compactMap({ photoSummaries[$0.id] }).first {
+                    Color.clear.frame(height: 170)
+                        .overlay { Image(uiImage: hero.image).resizable().scaledToFill().saturation(1.1).accessibilityHidden(true) }
+                        .clipShape(RoundedRectangle(cornerRadius: 20))
+                        .shadow(color: .black.opacity(0.08), radius: 10, y: 3)
+                }
+                Text(place.name).font(.largeTitle.weight(.bold)).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
+                if !place.address.isEmpty {
+                    Label(place.address, systemImage: "mappin").font(.subheadline).foregroundStyle(.secondary)
+                }
+                if visits.contains(where: { $0.source == "simulation" }) {
+                    JournalBadge(title: "모의 기록 포함", systemImage: "testtube.2", pending: true)
+                }
+                HStack(spacing: 10) {
+                    StatTile(value: "\(visits.count)회", label: "확정 방문")
+                    if let latest = visits.first {
+                        StatTile(value: latest.formatted(.dateTime.month(.abbreviated).day()), label: "지난 방문")
                     }
                 }
+                if let latest = visits.first, !(latest.memo.isEmpty && latest.companions.isEmpty && latest.menu.isEmpty) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("최근 나의 기록").font(.caption.weight(.semibold)).foregroundStyle(FoodLogStyle.accent)
+                        VisitDetailChips(companions: latest.companions, menu: latest.menu)
+                        if !latest.memo.isEmpty { Text(latest.memo).font(.subheadline).foregroundStyle(FoodLogStyle.ink).lineLimit(3) }
+                    }.editorialCard(padding: 16)
+                }
+                Button { adding = true } label: { Label("방문 기록 추가", systemImage: "plus") }
+                    .buttonStyle(BrandButtonStyle(kind: .accent))
             }
-            Section("외부 가게 정보") {
-                Button("네이버 가게 정보 조회", systemImage: "magnifyingglass") { searching = true }
-                Link("네이버에서 리뷰·정보 찾아보기", destination: naverSearchURL(place.name + " " + place.address))
+            BrandCard(title: "이곳에서의 기억") {
+                if visits.isEmpty { Text("아직 확정한 방문이 없어요.").font(.subheadline).foregroundStyle(.secondary) }
+                ForEach(Array(visits.enumerated()), id: \.element.id) { index, visit in
+                    if index > 0 { Divider().overlay(FoodLogStyle.border) }
+                    NavigationLink { VisitDetailView(visit: visit) } label: {
+                        VisitRow(visit: visit, name: place.name, photoSummary: photoSummaries[visit.id])
+                    }.buttonStyle(.plain)
+                }
             }
-            Section {
+            BrandCard(title: "외부 가게 정보") {
+                Button { searching = true } label: { Label("네이버 가게 정보 조회", systemImage: "magnifyingglass") }
+                    .buttonStyle(BrandButtonStyle(kind: .secondary))
+                Link(destination: naverSearchURL(place.name + " " + place.address)) {
+                    Label("네이버에서 리뷰·정보 찾아보기", systemImage: "arrow.up.right.square").font(.subheadline.weight(.medium))
+                        .foregroundStyle(FoodLogStyle.forest).frame(maxWidth: .infinity)
+                }
+            }
+            BrandCard(title: "방문을 기억하는 방법", footer: "현재 한 곳만 선택할 수 있어요. 다른 가게를 켜면 이전 가게 감지를 끕니다. 좌표와 위치 권한이 필요해요.") {
                 Toggle("이 가게 자동 감지", isOn: Binding(get: { place.monitoringEnabled }, set: { detection.chooseRestaurant($0 ? place.id : nil) }))
+                    .tint(FoodLogStyle.action).font(.subheadline.weight(.medium)).foregroundStyle(FoodLogStyle.ink)
                     .disabled(!hasCoordinates)
                 if !hasCoordinates {
                     Text("좌표를 추가하면 자동 감지를 켤 수 있어요.")
                         .font(.caption).foregroundStyle(.secondary)
                     Button("가게 위치 추가하기", systemImage: "mappin.and.ellipse") { editing = true }
-                        .font(.subheadline.weight(.medium))
+                        .font(.subheadline.weight(.medium)).tint(FoodLogStyle.forest)
                 } else if place.monitoringEnabled {
                     Text(detection.monitoringStatus).font(.caption).foregroundStyle(FoodLogStyle.forest)
                 } else if let otherName = otherMonitoredPlaceName {
@@ -269,12 +289,9 @@ struct RestaurantDetailView: View {
                     Text("이 가게는 자동 감지가 꺼져 있어요.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-            } header: { Text("방문을 기억하는 방법") } footer: {
-                Text("현재 한 곳만 선택할 수 있어요. 다른 가게를 켜면 이전 가게 감지를 끕니다. 좌표와 위치 권한이 필요해요.")
             }
-            Section { Button("가게 삭제", role: .destructive) { deleting = true } }
+            Button("가게 삭제", role: .destructive) { deleting = true }.buttonStyle(BrandButtonStyle(kind: .destructive))
         }
-        .journalForm()
         .navigationTitle("가게 이야기").navigationBarTitleDisplayMode(.inline)
         .toolbar { Button("가게 수정") { editing = true } }
         .task(id: refreshKey) {
@@ -320,32 +337,34 @@ struct VisitDetailView: View {
         _photos = Query(filter: #Predicate { $0.visitID == id }, sort: \VisitPhoto.position)
     }
     var body: some View {
-        List {
-            Section {
-                VStack(alignment: .leading, spacing: 16) {
-                    JournalBadge(title: "나의 식사 기록", systemImage: "book.closed")
-                    Text(places.first(where: { $0.id == visit.restaurantID })?.name ?? "삭제된 가게")
-                        .font(.system(.largeTitle, design: .rounded, weight: .bold)).foregroundStyle(FoodLogStyle.ink)
-                    Label(visit.formatted(.dateTime.year().month(.wide).day().hour().minute()), systemImage: "calendar").font(.subheadline).foregroundStyle(.secondary)
-                    if visit.source == "simulation" { JournalBadge(title: "모의 감지로 만든 테스트 기록", systemImage: "testtube.2", pending: true) }
-                    else if visit.source == "geofence" { Text("방문 후보를 직접 확인한 기록").font(.caption).foregroundStyle(.secondary) }
-                }.padding(.vertical, 12)
+        BrandPage {
+            VStack(alignment: .leading, spacing: 12) {
+                JournalBadge(title: "나의 식사 기록", systemImage: "book.closed")
+                Text(places.first(where: { $0.id == visit.restaurantID })?.name ?? "삭제된 가게")
+                    .font(.largeTitle.weight(.bold)).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
+                Label(visit.formatted(.dateTime.year().month(.wide).day().hour().minute()), systemImage: "calendar").font(.subheadline).foregroundStyle(.secondary)
+                if visit.source == "simulation" { JournalBadge(title: "모의 감지로 만든 테스트 기록", systemImage: "testtube.2", pending: true) }
+                else if visit.source == "geofence" { Text("방문 후보를 직접 확인한 기록").font(.caption).foregroundStyle(.secondary) }
             }
             if !photos.isEmpty {
-                Section("음식 사진") {
+                BrandCard(title: "음식 사진") {
                     VisitPhotoStrip(photos: photos.map { VisitPhotoDraft(id: $0.id, data: $0.data) })
                 }
             }
             if !visit.companions.isEmpty || !visit.menu.isEmpty {
-                Section("이날의 식탁") {
-                    if !visit.companions.isEmpty { LabeledContent { Text(visit.companions).foregroundStyle(FoodLogStyle.ink) } label: { Label("누구랑", systemImage: "person.2") } }
-                    if !visit.menu.isEmpty { LabeledContent { Text(visit.menu).foregroundStyle(FoodLogStyle.ink) } label: { Label("먹은 메뉴", systemImage: "fork.knife") } }
+                BrandCard(title: "이날의 식탁") {
+                    if !visit.companions.isEmpty { BrandRow(label: "누구랑", systemImage: "person.2", value: visit.companions) }
+                    if !visit.companions.isEmpty && !visit.menu.isEmpty { Divider().overlay(FoodLogStyle.border) }
+                    if !visit.menu.isEmpty { BrandRow(label: "먹은 메뉴", systemImage: "fork.knife", value: visit.menu) }
                 }
             }
-            if !visit.memo.isEmpty { Section("이날의 메모") { Text(visit.memo).font(.body).lineSpacing(6).padding(.vertical, 8).textSelection(.enabled) } }
-            Section { Button("방문 기록 삭제", role: .destructive) { deleting = true } }
+            if !visit.memo.isEmpty {
+                BrandCard(title: "이날의 메모") {
+                    Text(visit.memo).font(.body).fontDesign(.serif).lineSpacing(6).foregroundStyle(FoodLogStyle.ink).textSelection(.enabled)
+                }
+            }
+            Button("방문 기록 삭제", role: .destructive) { deleting = true }.buttonStyle(BrandButtonStyle(kind: .destructive))
         }
-        .journalForm()
         .navigationTitle("방문 기록").navigationBarTitleDisplayMode(.inline)
         .toolbar { Button("기록 수정") { editing = true } }
         .sheet(isPresented: $editing) { VisitEditor(visit: visit) }
@@ -410,36 +429,33 @@ struct CandidateDetailView: View {
     }
 
     var body: some View {
-        List {
-            Section {
-                VStack(alignment: .leading, spacing: 16) {
-                    JournalBadge(title: candidate.isSimulated ? "모의 방문 후보" : "아직 확정하지 않은 방문", systemImage: "location", pending: true)
-                    Text(places.first(where: { $0.id == candidate.proposedRestaurantID })?.name ?? "삭제된 가게")
-                        .font(.system(.largeTitle, design: .rounded, weight: .bold)).foregroundStyle(FoodLogStyle.ink)
-                    Text(candidate.isSimulated ? "모의 이벤트로 만든 테스트 후보예요." : "이 가게 근처에서 진입 이벤트가 있었어요. 실제 방문 여부는 직접 확인해 주세요.")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }.padding(.vertical, 12)
-                LabeledContent("감지 시각", value: candidate.detectedAt.formatted(date: .abbreviated, time: .shortened))
-                Text("감지 시각은 실제 입장 시각과 다를 수 있어요.").font(.caption).foregroundStyle(.secondary)
+        BrandPage {
+            VStack(alignment: .leading, spacing: 12) {
+                JournalBadge(title: candidate.isSimulated ? "모의 방문 후보" : "아직 확정하지 않은 방문", systemImage: "location", pending: true)
+                Text(places.first(where: { $0.id == candidate.proposedRestaurantID })?.name ?? "삭제된 가게")
+                    .font(.largeTitle.weight(.bold)).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
+                Text(candidate.isSimulated ? "모의 이벤트로 만든 테스트 후보예요." : "이 가게 근처에서 진입 이벤트가 있었어요. 실제 방문 여부는 직접 확인해 주세요.")
+                    .font(.subheadline).foregroundStyle(.secondary)
             }
-            Section {
+            BrandCard(footer: "감지 시각은 실제 입장 시각과 다를 수 있어요.") {
+                BrandRow(label: "감지 시각", systemImage: "clock", value: candidate.detectedAt.formatted(date: .abbreviated, time: .shortened))
+            }
+            BrandCard(title: "다녀온 곳인가요?") {
                 Button { confirmMode = .samePlace } label: {
-                    Label("방문했어요 · 기록 확인", systemImage: "checkmark.circle.fill").font(.headline).padding(.vertical, 8)
-                }.disabled(candidate.status != "pending")
+                    Label("방문했어요 · 기록 확인", systemImage: "checkmark.circle.fill")
+                }.buttonStyle(BrandButtonStyle(kind: .accent)).disabled(candidate.status != "pending")
                 Button { confirmMode = .otherPlace } label: {
                     Label("다른 가게예요", systemImage: "arrow.triangle.2.circlepath")
-                }.disabled(candidate.status != "pending")
+                }.buttonStyle(BrandButtonStyle(kind: .secondary)).disabled(candidate.status != "pending")
                 Button("나중에 확인") { dismiss() }
-            } header: { Text("다녀온 곳인가요?") }
-            Section {
-                Button("지나갔어요", role: .destructive) {
-                    do { try store.dismiss(candidateID: candidate.id); detection.cancelNotification(candidateID: candidate.id); dismiss() }
-                    catch { detection.errorMessage = "후보를 처리하지 못했어요." }
-                }.disabled(candidate.status != "pending")
+                    .font(.subheadline.weight(.medium)).tint(FoodLogStyle.forest).frame(maxWidth: .infinity)
             }
-            if candidate.status != "pending" { Text("이미 처리한 후보예요.") }
+            Button("지나갔어요", role: .destructive) {
+                do { try store.dismiss(candidateID: candidate.id); detection.cancelNotification(candidateID: candidate.id); dismiss() }
+                catch { detection.errorMessage = "후보를 처리하지 못했어요." }
+            }.buttonStyle(BrandButtonStyle(kind: .destructive)).disabled(candidate.status != "pending")
+            if candidate.status != "pending" { Text("이미 처리한 후보예요.").font(.subheadline).foregroundStyle(.secondary) }
         }
-        .journalForm()
         .navigationTitle("방문 확인").navigationBarTitleDisplayMode(.inline)
         .sheet(item: $confirmMode) { mode in
             VisitEditor(candidate: candidate, pickRestaurantImmediately: mode == .otherPlace, onSaved: { dismiss() })
@@ -457,10 +473,24 @@ struct CandidateDestination: View {
                 if let candidate = candidates.first(where: { $0.id == candidateID }) {
                     if candidate.status == "pending" { CandidateDetailView(candidate: candidate) }
                     else if let id = candidate.confirmedVisitID, let visit = visits.first(where: { $0.id == id }) { VisitDetailView(visit: visit) }
-                    else { ContentUnavailableView("이미 처리한 후보예요", systemImage: "checkmark.circle", description: Text("기록이 삭제되었거나 후보 보관 기간이 지났어요.")) }
-                } else { ContentUnavailableView("후보를 찾을 수 없어요", systemImage: "tray", description: Text("삭제되었거나 보관 기간이 지난 후보예요.")) }
+                    else { BrandPage { JournalEmptyView(title: "이미 처리한 후보예요", message: "기록이 삭제되었거나 후보 보관 기간이 지났어요.", systemImage: "checkmark.circle") } }
+                } else { BrandPage { JournalEmptyView(title: "후보를 찾을 수 없어요", message: "삭제되었거나 보관 기간이 지난 후보예요.", systemImage: "tray") } }
             }
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("닫기") { dismiss() } } }
         }
+    }
+}
+
+/// Big number over a small label, used for a restaurant's visit summary.
+struct StatTile: View {
+    let value: String
+    let label: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value).font(.title3.weight(.bold)).fontDesign(.serif).foregroundStyle(FoodLogStyle.forest)
+            Text(label).font(.caption).foregroundStyle(.secondary)
+        }
+        .editorialCard(padding: 14)
+        .accessibilityElement(children: .combine)
     }
 }

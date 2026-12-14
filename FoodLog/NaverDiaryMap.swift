@@ -17,6 +17,8 @@ struct NaverDiaryMap: UIViewRepresentable {
     var groups: [MapPinGroup] = []
     var selectedRestaurantID: UUID? = nil
     var topContentInset: CGFloat = 0
+    /// Height of floating controls over the map's bottom edge; keeps pins and the NAVER logo clear of them.
+    var bottomContentInset: CGFloat = 0
     var userCoordinate: CLLocationCoordinate2D?
     var selectedPoint: CLLocationCoordinate2D?
     var onSelect: (UUID) -> Void = { _ in }
@@ -41,6 +43,7 @@ struct NaverDiaryMap: UIViewRepresentable {
         map.hasUserCoordinate = userCoordinate != nil
         map.mapView.isNightModeEnabled = appearance == .dark
         map.topContentInset = topContentInset
+        map.bottomContentInset = bottomContentInset
         map.syncContentInset()
         let signature = groups.flatMap { group in group.places.map { place in
             "\(place.id):\(place.restaurant.updatedAt.timeIntervalSince1970):\(place.visitCount):\(place.includesSimulation)"
@@ -166,6 +169,7 @@ final class PinMapView: UIView {
     var pins: [(button: UIButton, coordinate: CLLocationCoordinate2D)] = []
     var hasUserCoordinate = false
     var renderReady = false
+    var bottomContentInset: CGFloat = 0
     var topContentInset: CGFloat = 0
     var requestedCamera: DiaryMapCamera?
     var userControlled = false
@@ -188,8 +192,11 @@ final class PinMapView: UIView {
     }
     func syncContentInset() {
         let top = min(topContentInset, max(0, bounds.height - 100))
-        if mapView.contentInset.top != top {
-            mapView.contentInset = UIEdgeInsets(top: top, left: 0, bottom: 0, right: 0)
+        let bottom = min(bottomContentInset, max(0, bounds.height - top - 100))
+        let logoMargin = UIEdgeInsets(top: 0, left: 0, bottom: bottom, right: 0)
+        if mapView.logoMargin != logoMargin { mapView.logoMargin = logoMargin }
+        if mapView.contentInset.top != top || mapView.contentInset.bottom != bottom {
+            mapView.contentInset = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
             if !userControlled { needsCameraUpdate = true }
         }
     }

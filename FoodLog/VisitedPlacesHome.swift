@@ -44,6 +44,7 @@ private struct VisitedPlacesContent: View {
     @Environment(GeofenceService.self) private var detection
     @State private var initialized = false
     @State private var headerHeight: CGFloat = 150
+    @State private var controlsHeight: CGFloat = 68
 
     private enum HomeMode { case map, list }
     private enum ListFilter: String, CaseIterable {
@@ -115,12 +116,19 @@ private struct VisitedPlacesContent: View {
                             // Edge-to-edge: the map fills behind the status bar and tab bar; header and controls float
                             // above it inside the safe area. The map's content inset keeps pins clear of the header.
                             ZStack {
-                                mapCanvas(topInset: proxy.safeAreaInsets.top + headerHeight).ignoresSafeArea()
+                                mapCanvas(topInset: proxy.safeAreaInsets.top + headerHeight,
+                                          bottomInset: proxy.safeAreaInsets.bottom + controlsHeight).ignoresSafeArea()
                             }
                             .overlay(alignment: .top) { measuredHeader }
-                            .safeAreaInset(edge: .bottom, spacing: 0) { mapControls }
+                            .safeAreaInset(edge: .bottom, spacing: 0) {
+                                mapControls.background {
+                                    GeometryReader { p in Color.clear.preference(key: MapControlsHeight.self, value: p.size.height) }
+                                }
+                            }
                         }
-                    }.onPreferenceChange(MapHeaderHeight.self) { headerHeight = $0 }
+                    }
+                    .onPreferenceChange(MapHeaderHeight.self) { headerHeight = $0 }
+                    .onPreferenceChange(MapControlsHeight.self) { controlsHeight = $0 }
                 } else {
                     VStack(spacing: 0) {
                         floatingHeader.padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 8)
@@ -159,6 +167,8 @@ private struct VisitedPlacesContent: View {
                 RestaurantMapSheet(restaurant: place.restaurant)
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
+                    .presentationBackground(FoodLogStyle.page)
+                    .presentationCornerRadius(28)
             }
             .onAppear {
                 guard !initialized else { return }
@@ -248,8 +258,9 @@ private struct VisitedPlacesContent: View {
         .glassGroup(spacing: 10)
     }
 
-    private func mapCanvas(topInset: CGFloat) -> some View {
+    private func mapCanvas(topInset: CGFloat, bottomInset: CGFloat = 0) -> some View {
         NaverDiaryMap(camera: $camera, groups: pinGroups, selectedRestaurantID: selectedID, topContentInset: topInset,
+                      bottomContentInset: bottomInset,
                       userCoordinate: location.authorized ? location.coordinate : nil,
                       onSelect: { selectedID = $0 }, onUserMove: { location.cancel() })
     }
@@ -279,8 +290,9 @@ private struct VisitedPlacesContent: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(14)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
-                    .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(FoodLogStyle.sage.opacity(0.8), lineWidth: 1) }
+                    .background(FoodLogStyle.card, in: RoundedRectangle(cornerRadius: 18))
+                    .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(FoodLogStyle.border, lineWidth: 1) }
+                    .shadow(color: .black.opacity(0.08), radius: 10, y: 3)
                 }
                 HStack(spacing: 12) {
                     Button { location.locate(requestPermission: true) } label: {
@@ -430,7 +442,7 @@ private struct VisitedPlacesContent: View {
     // Magazine card: full-bleed food photo, visit-count badge, date stamp, serif name below.
     private func magazineCard(_ place: MapPlace, photo: VisitPhotoSummary) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Color.clear.frame(height: 180)
+            Color.clear.frame(height: 200)
                 .overlay { Image(uiImage: photo.image).resizable().scaledToFill().saturation(1.12).contrast(1.04).accessibilityHidden(true) }
                 .clipped()
                 .overlay(alignment: .topTrailing) {
@@ -444,20 +456,24 @@ private struct VisitedPlacesContent: View {
                             .font(.caption.weight(.bold)).fontDesign(.serif)
                             .foregroundStyle(FoodLogStyle.forest)
                             .padding(.horizontal, 10).padding(.vertical, 5)
-                            .background(FoodLogStyle.page.opacity(0.92), in: RoundedRectangle(cornerRadius: 8))
+                            .background(FoodLogStyle.card, in: RoundedRectangle(cornerRadius: 8))
+                            .rotationEffect(.degrees(-3))
                             .padding(12)
                     }
                 }
-            VStack(alignment: .leading, spacing: 8) {
-                Text(place.restaurant.name).font(.title3.weight(.semibold)).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
-                if !place.restaurant.address.isEmpty { Text(place.restaurant.address).font(.caption).foregroundStyle(.secondary) }
-                if let latest = place.latestVisit, !latest.memo.isEmpty {
-                    Text(latest.memo).font(.subheadline).foregroundStyle(FoodLogStyle.ink).lineLimit(3)
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(place.restaurant.name).font(.title2.weight(.semibold)).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
+                    if !place.restaurant.address.isEmpty { Text(place.restaurant.address).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                 }
                 if let latest = place.latestVisit { VisitDetailChips(companions: latest.companions, menu: latest.menu) }
+                if let latest = place.latestVisit, !latest.memo.isEmpty {
+                    Text(latest.memo).font(.subheadline).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink.opacity(0.85))
+                        .lineSpacing(3).lineLimit(3)
+                }
                 statusBadges(place)
             }
-            .padding(18).frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 20).frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(FoodLogStyle.card)
         .clipShape(RoundedRectangle(cornerRadius: 22))
@@ -506,6 +522,11 @@ private struct RestaurantMapSheet: View {
                 }
         }
     }
+}
+
+private struct MapControlsHeight: PreferenceKey {
+    static var defaultValue: CGFloat { 0 }
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 private struct MapHeaderHeight: PreferenceKey {
