@@ -140,6 +140,7 @@ struct PlaceSearchView: View {
     @State private var loading = false
     @State private var error: String?
     @State private var searched = false
+    @State private var publicSearched = false
     @State private var attempt = 0
     @State private var selection: SearchPlace?
     @State private var location = ForegroundMapLocation()
@@ -150,8 +151,9 @@ struct PlaceSearchView: View {
         self.onSelectPublicPlace = onSelectPublicPlace
         _query = State(initialValue: query)
     }
+    private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var searchKey: String { "\(trimmedQuery)\u{0}\(attempt)\u{0}\(phase == .active)\u{0}\(location.fixSequence)" }
     var body: some View {
-        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
@@ -207,7 +209,7 @@ struct PlaceSearchView: View {
                         }.editorialCard()
                     }
 
-                    if searched || !publicResults.isEmpty {
+                    if publicSearched || !publicResults.isEmpty {
                         EditorialSectionTitle(title: "저장 가능한 가게 · 공공데이터", accessibilityTitle: "저장 가능한 가게 후보 (공공데이터)")
                         if publicResults.isEmpty {
                             Text(publicError ?? "공공데이터에서 일치하는 가게를 찾지 못했어요. 아래에서 직접 등록할 수 있어요.")
@@ -284,19 +286,25 @@ struct PlaceSearchView: View {
                         ).editorialCard()
                     }
 
-                    if let onUseOwnName, !trimmedQuery.isEmpty {
+                    // Shown once the lookups for this query have answered, below every result.
+                    if let onUseOwnName, !trimmedQuery.isEmpty, publicSearched, searched || error != nil || publicResults.isEmpty {
                         Button {
                             onUseOwnName(trimmedQuery); dismiss()
                         } label: {
-                            Label("내가 입력한 검색어로 기록 이름 정하기", systemImage: "square.and.pencil")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(FoodLogStyle.forest)
-                                .editorialCard()
+                            HStack(spacing: 10) {
+                                Image(systemName: "square.and.pencil").font(.body.weight(.semibold))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("찾는 가게가 없나요?").font(.caption).foregroundStyle(.secondary)
+                                    Text("직접 등록하기").font(.subheadline.weight(.semibold))
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                            }
+                            .foregroundStyle(FoodLogStyle.forest)
+                            .editorialCard()
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("내 검색어 사용")
-                        Text("검색 결과의 가게 정보는 복사하지 않아요. 기록 이름과 위치는 직접 정하고 언제든 수정할 수 있어요.")
-                            .font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 .padding(20)
@@ -307,38 +315,40 @@ struct PlaceSearchView: View {
             .onAppear { location.locate(requestPermission: false) } // only if already authorized; never prompts here
             .onDisappear { location.cancel() }
             // A location fix arriving after the first search re-runs it nearest-first.
-            .task(id: "\(query)\u{0}\(attempt)\u{0}\(phase == .active)\u{0}\(location.fixSequence)") {
-                results = []; publicResults = []; publicError = nil
-                selection = nil; error = nil; searched = false; loading = false
-                let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard phase == .active, !text.isEmpty else { return }
+            // Two independent lookups: public candidates (~10-30 ms) render as you type without waiting for NAVER.
+            // Old results stay on screen until new ones arrive, so typing never blanks the list.
+            .task(id: searchKey) {
+                let text = trimmedQuery
+                guard phase == .active, !text.isEmpty else { publicResults = []; publicError = nil; publicSearched = false; return }
                 do {
-                    try await Task.sleep(for: .milliseconds(550))
-                    try Task.checkCancellation()
-                    loading = true
-                    // Both lookups use only the user's own query; NAVER results never feed the public lookup.
-                    let client = PlaceSearchClient.live
-                    async let naver = Result { try await client.search(text) }
+                    try await Task.sleep(for: .milliseconds(200))
                     let here = location.coordinate
-                    async let publicData = Result { try await client.searchPublic(text, latitude: here?.latitude, longitude: here?.longitude) }
-                    let (naverResult, publicResult) = await (naver, publicData)
+                    let found = try await PlaceSearchClient.live.searchPublic(text, latitude: here?.latitude, longitude: here?.longitude)
                     try Task.checkCancellation()
-                    switch publicResult {
-                    case .success(let found): publicResults = found
-                    case .failure: publicError = "공공데이터 후보를 불러오지 못했어요. 직접 등록은 계속 사용할 수 있어요."
-                    }
-                    switch naverResult {
-                    case .success(let found): results = found
-                    case .failure(let failure): error = (failure as? PlaceSearchFailure)?.message ?? "검색 서비스에 연결하지 못했어요. 잠시 후 다시 시도해 주세요."
-                    }
-                    searched = true; loading = false
+                    publicResults = found; publicError = nil; publicSearched = true
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    publicResults = []; publicSearched = true
+                    publicError = "공공데이터 후보를 불러오지 못했어요. 직접 등록은 계속 사용할 수 있어요."
+                }
+            }
+            .task(id: searchKey) {
+                let text = trimmedQuery
+                guard phase == .active, !text.isEmpty else { results = []; selection = nil; error = nil; searched = false; loading = false; return }
+                do {
+                    try await Task.sleep(for: .milliseconds(200))
+                    loading = true
+                    // NAVER results are only shown; they never feed the public lookup or get stored.
+                    let found = try await PlaceSearchClient.live.search(text)
+                    try Task.checkCancellation()
+                    results = found; error = nil; searched = true; loading = false
                     try await Task.sleep(for: .seconds(15 * 60))
                     try Task.checkCancellation()
                     results = []; selection = nil; searched = false
                 } catch {
                     guard !Task.isCancelled else { return }
+                    results = []; searched = true; loading = false
                     self.error = (error as? PlaceSearchFailure)?.message ?? "검색 서비스에 연결하지 못했어요. 잠시 후 다시 시도해 주세요."
-                    loading = false
                 }
             }
             .sheet(item: $selection) { place in

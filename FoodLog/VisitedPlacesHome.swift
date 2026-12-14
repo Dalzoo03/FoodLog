@@ -36,8 +36,11 @@ private struct VisitedPlacesContent: View {
     @State private var camera: DiaryMapCamera = .automatic
     @State private var location = ForegroundMapLocation()
     @State private var selectedID: UUID?
-    @State private var adding = false
-    @State private var addingRestaurant = false
+    /// Search-first add flow: search → (public pick | 직접 등록) → VisitEditor. One sheet at a time;
+    /// the next step is queued and presented when the current sheet finishes dismissing.
+    @State private var route: HomeAddRoute?
+    @State private var nextRoute: HomeAddRoute?
+    @Environment(GeofenceService.self) private var detection
     @State private var initialized = false
     @State private var headerHeight: CGFloat = 150
 
@@ -126,8 +129,25 @@ private struct VisitedPlacesContent: View {
             }
             .background(FoodLogStyle.page)
             .toolbar(.hidden, for: .navigationBar)
-            .sheet(isPresented: $addingRestaurant) { RestaurantEditor() }
-            .sheet(isPresented: $adding) { VisitEditor() }
+            .sheet(item: $route, onDismiss: {
+                if let next = nextRoute { nextRoute = nil; route = next }
+            }) { step in
+                switch step {
+                case .search:
+                    PlaceSearchView(onUseOwnName: { nextRoute = .newPlace($0) }, onSelectPublicPlace: { place in
+                        // Public-data picks only; NAVER results are never saved.
+                        if let saved = try? store.restaurantFromPublic(name: place.name, address: place.address,
+                                                                       latitude: place.validCoordinate?.latitude, longitude: place.validCoordinate?.longitude) {
+                            detection.refresh()
+                            nextRoute = .visit(saved.id)
+                        }
+                    })
+                case .newPlace(let name):
+                    RestaurantEditor(name: name, onSaved: { nextRoute = .visit($0) })
+                case .visit(let id):
+                    VisitEditor(restaurantID: id)
+                }
+            }
             .sheet(item: selectedPlace) { place in
                 RestaurantMapSheet(restaurant: place.restaurant)
                     .presentationDetents([.medium, .large])
@@ -164,7 +184,7 @@ private struct VisitedPlacesContent: View {
                     Text("지도").tag(HomeMode.map)
                     Text("리스트").tag(HomeMode.list)
                 }.pickerStyle(.segmented).accessibilityIdentifier("지도 리스트 전환")
-                Button { addingRestaurant = true } label: {
+                Button { route = .search } label: {
                     Image(systemName: "plus").font(.body.weight(.semibold)).frame(width: 44, height: 44)
                 }.accessibilityLabel("가게 검색·등록")
             }
@@ -196,7 +216,7 @@ private struct VisitedPlacesContent: View {
                     Text("리스트").tag(HomeMode.list)
                 }.pickerStyle(.segmented).frame(maxWidth: 180)
                     .accessibilityIdentifier("지도 리스트 전환")
-                Button { addingRestaurant = true } label: {
+                Button { route = .search } label: {
                     Image(systemName: "plus")
                         .font(.body.weight(.semibold))
                         .foregroundStyle(FoodLogStyle.forest)
@@ -285,18 +305,18 @@ private struct VisitedPlacesContent: View {
 
     @ViewBuilder private var newVisitButton: some View {
         if #available(iOS 26, *) {
-            Button { adding = true } label: {
+            Button { route = .search } label: {
                 Label("방문 기록", systemImage: "plus").font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 4).frame(minHeight: 36)
             }
             .buttonStyle(.glassProminent)
-            .tint(FoodLogStyle.action)
+            .tint(FoodLogStyle.accent)
             .accessibilityLabel("방문 기록 추가")
         } else {
-            Button { adding = true } label: {
+            Button { route = .search } label: {
                 Label("방문 기록", systemImage: "plus").font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 16).frame(minHeight: 44)
-                    .foregroundStyle(.white).background(FoodLogStyle.action, in: Capsule())
+                    .foregroundStyle(.white).background(FoodLogStyle.accent, in: Capsule())
             }
             .shadow(color: .black.opacity(0.16), radius: 8, y: 3)
             .accessibilityLabel("방문 기록 추가")
@@ -403,13 +423,13 @@ private struct VisitedPlacesContent: View {
     // Magazine card: full-bleed food photo, visit-count badge, date stamp, serif name below.
     private func magazineCard(_ place: MapPlace, photo: VisitPhotoSummary) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Color.clear.frame(height: 156)
-                .overlay { Image(uiImage: photo.image).resizable().scaledToFill().accessibilityHidden(true) }
+            Color.clear.frame(height: 180)
+                .overlay { Image(uiImage: photo.image).resizable().scaledToFill().saturation(1.12).contrast(1.04).accessibilityHidden(true) }
                 .clipped()
                 .overlay(alignment: .topTrailing) {
                     Text(visitCountText(place)).font(.caption.weight(.semibold)).foregroundStyle(.white)
                         .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(.black.opacity(0.55), in: Capsule()).padding(12)
+                        .background(FoodLogStyle.accent, in: Capsule()).padding(12)
                 }
                 .overlay(alignment: .bottomLeading) {
                     if let latest = place.latestVisit {
@@ -435,6 +455,7 @@ private struct VisitedPlacesContent: View {
         .background(FoodLogStyle.card)
         .clipShape(RoundedRectangle(cornerRadius: 22))
         .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(FoodLogStyle.border, lineWidth: 1) }
+        .shadow(color: .black.opacity(0.08), radius: 12, y: 4)
         .accessibilityElement(children: .combine)
     }
     // Compact white card for places without photos: no empty placeholder.
@@ -443,7 +464,7 @@ private struct VisitedPlacesContent: View {
             headerLayout {
                 Text(place.restaurant.name).font(.title3.weight(.semibold)).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
                 if !textSize.isAccessibilitySize { Spacer() }
-                Text(visitCountText(place)).font(.caption.weight(.medium)).foregroundStyle(FoodLogStyle.forest)
+                Text(visitCountText(place)).font(.caption.weight(.semibold)).foregroundStyle(FoodLogStyle.accent)
             }
             if !place.restaurant.address.isEmpty { Text(place.restaurant.address).font(.caption).foregroundStyle(.secondary) }
             if let latest = place.latestVisit {
@@ -514,6 +535,17 @@ private extension View {
             GlassEffectContainer(spacing: spacing) { self }
         } else {
             self
+        }
+    }
+}
+
+enum HomeAddRoute: Identifiable, Equatable {
+    case search, newPlace(String), visit(UUID)
+    var id: String {
+        switch self {
+        case .search: "search"
+        case .newPlace(let name): "new-" + name
+        case .visit(let id): "visit-" + id.uuidString
         }
     }
 }

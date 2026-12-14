@@ -224,7 +224,7 @@ final class DiaryUITests: XCTestCase {
         app.launchEnvironment["FOODLOG_SEARCH_BASE_URL"] = "http://localhost:8788"
         app.launch()
         app.buttons["가게 검색·등록"].tap()
-        app.buttons["네이버 음식점 검색"].tap()
+        app.buttons["음식점 검색"].tap()
         let ownName = "내 검색어 " + UUID().uuidString.prefix(4)
         app.textFields["음식점 검색어"].tap()
         app.textFields["음식점 검색어"].typeText(ownName)
@@ -340,12 +340,12 @@ final class DiaryUITests: XCTestCase {
         }
     }
     @MainActor private func enterCoordinates(_ app: XCUIApplication) {
-        app.buttons["좌표 직접 입력"].tap()
-        if !app.textFields["위도"].isHittable { app.swipeUp() }
-        app.textFields["위도"].tap()
-        app.textFields["위도"].typeText("37.5796")
-        app.textFields["경도"].tap()
-        app.textFields["경도"].typeText("126.9730")
+        // Coordinates are set only through the map picker now (no manual latitude/longitude fields).
+        app.buttons["지도에서 위치 지정"].tap()
+        let map = app.otherElements["가게 위치 선택 지도"]
+        XCTAssertTrue(map.waitForExistence(timeout: 5))
+        map.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        app.buttons["이 위치 사용"].tap()
     }
     @MainActor private func addVisit(_ app: XCUIApplication, memo: String) {
         app.collectionViews.buttons["방문 기록 추가"].tap()

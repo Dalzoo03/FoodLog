@@ -13,7 +13,7 @@ final class PublicPlaceLiveUITests: XCTestCase {
         let app = XCUIApplication(); app.launch()
         app.tabBars.buttons["가게"].tap()
         app.buttons["가게 추가"].firstMatch.tap()
-        app.buttons["네이버 음식점 검색"].tap()
+        app.buttons["음식점 검색"].tap()
         let field = app.textFields["음식점 검색어"]
         field.tap(); field.typeText("파리바게트 양천향교")
         let candidate = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH '공공데이터 후보'")).firstMatch
@@ -27,10 +27,6 @@ final class PublicPlaceLiveUITests: XCTestCase {
         XCTAssertTrue(nameField.waitForExistence(timeout: 5))
         XCTAssertEqual(nameField.value as? String, "파리바게트 양천향교점")
         XCTAssertTrue(app.staticTexts["지도에 표시할 위치가 있어요"].exists)
-        app.buttons["좌표 직접 입력"].tap()
-        // Catalog coordinates come from EPSG:5174 conversion; allow ~50 m around 강서로 462.
-        XCTAssertEqual(Double(app.textFields["위도"].value as? String ?? "") ?? 0, 37.5666, accuracy: 0.0005)
-        XCTAssertEqual(Double(app.textFields["경도"].value as? String ?? "") ?? 0, 126.8414, accuracy: 0.0005)
         capture("live-02-form-filled")
         app.buttons["저장"].tap()
         app.tabBars.buttons["기록"].tap()
@@ -44,7 +40,7 @@ final class PublicPlaceLiveUITests: XCTestCase {
         let app = XCUIApplication(); app.launch()
         app.tabBars.buttons["가게"].tap()
         app.buttons["가게 추가"].firstMatch.tap()
-        app.buttons["네이버 음식점 검색"].tap()
+        app.buttons["음식점 검색"].tap()
         let field = app.textFields["음식점 검색어"]
         field.tap(); field.typeText("없는가게xyz")
         XCTAssertTrue(app.staticTexts["공공데이터에서 일치하는 가게를 찾지 못했어요. 아래에서 직접 등록할 수 있어요."].waitForExistence(timeout: 15))

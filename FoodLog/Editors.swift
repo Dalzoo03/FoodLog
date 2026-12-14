@@ -34,13 +34,9 @@ struct RestaurantEditor: View {
         NavigationStack {
             Form {
                 Section {
-                    Label("이름만 있어도 충분해요", systemImage: "storefront")
-                        .font(.headline).foregroundStyle(FoodLogStyle.forest)
-                    Text("가게를 저장하고, 이곳에서의 식사를 모아보세요.").font(.subheadline).foregroundStyle(.secondary)
+                    Button("음식점 검색", systemImage: "magnifyingglass") { searching = true }
+                        .font(.body.weight(.semibold))
                 }
-                Section {
-                    Button("네이버 음식점 검색", systemImage: "magnifyingglass") { searching = true }
-                } footer: { Text("가게 정보는 검색으로 확인하고 내 기록의 이름·위치는 직접 정해요.") }
                 Section("내 기록의 가게") {
                     TextField("가게 이름", text: $name).accessibilityIdentifier("가게 이름")
                     TextField("주소 또는 지점 (선택)", text: $address)
@@ -51,12 +47,8 @@ struct RestaurantEditor: View {
                         Label("지도에 표시할 위치가 있어요", systemImage: "mappin.circle.fill")
                             .font(.subheadline).foregroundStyle(FoodLogStyle.forest)
                     }
-                    DisclosureGroup("좌표 직접 입력") {
-                        TextField("위도", text: $latitude).keyboardType(.numbersAndPunctuation).accessibilityIdentifier("위도")
-                        TextField("경도", text: $longitude).keyboardType(.numbersAndPunctuation).accessibilityIdentifier("경도")
-                    }
                     if !latitude.isEmpty || !longitude.isEmpty {
-                        Button("좌표 지우기", role: .destructive) { latitude = ""; longitude = "" }
+                        Button("위치 지우기", role: .destructive) { latitude = ""; longitude = "" }
                     }
                 } header: { Text("지도에 표시할 위치 (선택)") } footer: {
                     Text("지도로 위치를 선택하면 방문 기록을 핀으로 모아볼 수 있어요. 위치는 나중에 추가해도 괜찮아요.")
