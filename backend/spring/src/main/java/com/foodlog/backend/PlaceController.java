@@ -19,8 +19,9 @@ public class PlaceController {
         return Map.of("places", naver.search(q));
     }
     @GetMapping("/public-places") public Map<String, List<PublicPlace>> search(
-            @RequestParam String q, @RequestParam(defaultValue = "false") boolean includeClosed) {
-        return Map.of("places", store.search(q, includeClosed));
+            @RequestParam String q, @RequestParam(defaultValue = "false") boolean includeClosed,
+            @RequestParam(required = false) Double lat, @RequestParam(required = false) Double lon) {
+        return Map.of("places", store.search(q, includeClosed, lat, lon));
     }
     @GetMapping("/public-places/{id}") public PublicPlace publicPlace(@PathVariable UUID id) { return store.publicPlace(id); }
     @GetMapping("/restaurants") public Map<String, List<Restaurant>> restaurants(@RequestParam(defaultValue = "0") int offset) {

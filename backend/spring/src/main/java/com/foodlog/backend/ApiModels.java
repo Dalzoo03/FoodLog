@@ -27,7 +27,8 @@ public final class ApiModels {
             @NotBlank @Size(max = 40) String sourceUpdatedAt) {}
     public record PublicPlace(UUID id, Source source, String districtCode, String managementId,
                               String name, String address, String category, Double latitude, Double longitude,
-                              BusinessStatus businessStatus, String sourceUpdatedAt) {}
+                              BusinessStatus businessStatus, String sourceUpdatedAt,
+                              Integer distanceMeters) {}
     public record PublicSelection(@NotNull UUID publicPlaceId) {}
     public record ManualRestaurant(@NotBlank @Size(max = 200) String name,
                                    @NotNull @Size(max = 500) String address,

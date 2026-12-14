@@ -89,6 +89,45 @@ class PlaceStoreTests {
                 store.search("성수", false).stream().map(PublicPlace::name).toList());
         assertEquals("성수 파스타 본점", store.search("성수 파스타", false).getFirst().name());
     }
+    private PublicPlaceInput at(String id, String name, Double lat, Double lon) {
+        return new PublicPlaceInput(Source.SEOUL_GENERAL, "geo", id, name, "서울 테스트로", "", lat, lon, BusinessStatus.OPEN, "x");
+    }
+    @Test void locationSearchSortsNearestFirstWithDistance() {
+        // From 성수 (37.5445, 127.0560): 0.5 km, 8 km, 40 km (needs the 60 km ring), Busan (whole country), no coordinates.
+        store.importCatalog(new CatalogFile("EPSG:4326", List.of(
+                at("busan", "부산 카페", 35.1796, 129.0756), at("near", "성수 카페", 37.5490, 127.0560),
+                at("none", "좌표없는 카페", null, null), at("mid", "강서 카페", 37.5445, 126.9655),
+                at("far", "수원 카페", 37.1845, 127.0560))));
+        var found = store.search("카페", false, 37.5445, 127.0560);
+        assertEquals(List.of("성수 카페", "강서 카페", "수원 카페", "부산 카페", "좌표없는 카페"),
+                found.stream().map(PublicPlace::name).toList());
+        assertEquals(500, found.get(0).distanceMeters(), 5);
+        assertEquals(40_030, found.get(2).distanceMeters(), 100);
+        assertNull(found.get(4).distanceMeters());
+        assertNull(store.search("카페", false).getFirst().distanceMeters());
+    }
+    @Test void locationSearchRejectsHalfOrOutOfRangeCoordinates() {
+        for (var pair : new Double[][]{{37.5, null}, {null, 127.0}, {91.0, 127.0}, {37.5, 181.0}}) {
+            var e = assertThrows(ApiException.class, () -> store.search("카페", false, pair[0], pair[1]));
+            assertEquals(400, e.status());
+        }
+    }
+    @Test void haversineDistanceMatchesKnownLength() {
+        // One degree of latitude is ~111.2 km on the mean-radius sphere.
+        assertEquals(111_195, PlaceStore.distanceMeters(37.0, 127.0, 38.0, 127.0), 1);
+        assertEquals(0, PlaceStore.distanceMeters(37.5, 127.0, 37.5, 127.0));
+        assertNull(PlaceStore.distanceMeters(37.5, 127.0, null, null));
+    }
+    @Test void lanHostsNeedTheOptIn() {
+        var local = new LocalRequestFilter(false);
+        var lan = new LocalRequestFilter(true);
+        for (var h : List.of("192.168.0.12", "10.0.0.5", "my-mac.local")) {
+            assertFalse(local.allowedHost(h), h);
+            assertTrue(lan.allowedHost(h), h);
+        }
+        assertTrue(local.allowedHost("localhost"));
+        for (var h : List.of("example.com", "172.16.0.1", "192.168.1.1.evil.com", "10.0.0")) assertFalse(lan.allowedHost(h), h);
+    }
     @Test void unknownSelectionFieldsAreRejected() {
         assertThrows(Exception.class, () -> json.readValue(
                 "{\"publicPlaceId\":\"00000000-0000-0000-0000-000000000001\",\"name\":\"외부 결과\"}", PublicSelection.class));

@@ -12,12 +12,25 @@ import java.nio.charset.StandardCharsets;
 import java.util.Set;
 import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletInputStream;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 @Component
 public class LocalRequestFilter extends OncePerRequestFilter {
     private static final int MAX_BODY = 65536;
+    private final boolean allowLan;
+    /** {@code --foodlog.allow-lan=true} lets a phone on the same LAN reach the server for device QA
+     *  (also pass {@code --server.address=0.0.0.0}; the default bind is 127.0.0.1). */
+    public LocalRequestFilter(@Value("${foodlog.allow-lan:false}") boolean allowLan) { this.allowLan = allowLan; }
+
+    boolean allowedHost(String host) {
+        if (host == null) return false;
+        if (Set.of("localhost", "127.0.0.1", "[::1]", "::1").contains(host)) return true;
+        if (!allowLan) return false;
+        var h = host.toLowerCase(java.util.Locale.ROOT);
+        return h.endsWith(".local") || h.matches("192\\.168(\\.\\d{1,3}){2}|10(\\.\\d{1,3}){3}");
+    }
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
@@ -26,7 +39,7 @@ public class LocalRequestFilter extends OncePerRequestFilter {
         String host;
         try { host = URI.create("http://" + request.getHeader("Host")).getHost(); }
         catch (IllegalArgumentException e) { host = null; }
-        if (host == null || !Set.of("localhost", "127.0.0.1", "[::1]", "::1").contains(host)
+        if (!allowedHost(host)
                 || request.getHeader("Origin") != null || request.getHeader("Sec-Fetch-Site") != null) {
             reject(response, 403, "로컬 앱 요청만 허용합니다.");
             return;

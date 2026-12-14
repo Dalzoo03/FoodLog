@@ -40,4 +40,34 @@ final class PlaceSearchTests: XCTestCase {
         XCTAssertNil(places[1].validCoordinate)
         XCTAssertNil(places[1].address)
     }
+    func testPublicRequestSendsLocationOnlyAsValidPair() throws {
+        let base = URL(string: "http://localhost:8787")!
+        let near = try PlaceSearchClient.publicRequest(query: "카페", baseURL: base, latitude: 37.5445, longitude: 127.056)
+        let items = URLComponents(url: near.url!, resolvingAgainstBaseURL: false)!.queryItems!
+        XCTAssertEqual(items.first { $0.name == "lat" }?.value, "37.5445")
+        XCTAssertEqual(items.first { $0.name == "lon" }?.value, "127.056")
+        for (lat, lon) in [(37.5, nil), (nil, 127.0), (99.0, 127.0)] as [(Double?, Double?)] {
+            let request = try PlaceSearchClient.publicRequest(query: "카페", baseURL: base, latitude: lat, longitude: lon)
+            XCTAssertEqual(URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems!.map(\.name), ["q"])
+        }
+    }
+    func testDecodesDistanceAndFormatsIt() throws {
+        let data = Data(#"{"places":[{"id":"a","name":"가까운 곳","distanceMeters":320},{"id":"b","name":"위치 없음"}]}"#.utf8)
+        let places = try JSONDecoder().decode(PublicPlaceResponse.self, from: data).places
+        XCTAssertEqual(places[0].distanceText, "320m")
+        XCTAssertNil(places[1].distanceMeters)
+        XCTAssertEqual(formatDistance(1400), "1.4km")
+        XCTAssertEqual(formatDistance(999), "999m")
+        XCTAssertEqual(formatDistance(23_400), "23km")
+    }
+    func testLanHostsAreAllowedOnlyInDebug() {
+        for host in ["192.168.0.12", "10.0.0.5", "my-mac.local"] {
+            XCTAssertTrue(PlaceSearchClient.allowsInsecureHost(host, debug: true), host)
+            XCTAssertFalse(PlaceSearchClient.allowsInsecureHost(host, debug: false), host)
+        }
+        for host in ["example.com", "172.16.0.1", "192.168.1.1.evil.com", "10.0.0"] {
+            XCTAssertFalse(PlaceSearchClient.allowsInsecureHost(host, debug: true), host)
+        }
+        XCTAssertTrue(PlaceSearchClient.allowsInsecureHost("localhost", debug: false))
+    }
 }

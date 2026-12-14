@@ -1,5 +1,6 @@
 import SwiftUI
 import Foundation
+import CoreLocation
 
 // Response-only values: never inserted into SwiftData or copied into Restaurant.
 struct SearchPlace: Decodable, Identifiable {
@@ -30,11 +31,21 @@ struct PublicPlace: Decodable, Identifiable, Equatable {
     let longitude: Double?
     let businessStatus: String?
     let sourceUpdatedAt: String?
+    /// Present only when the search sent the user's location (`lat`/`lon`).
+    var distanceMeters: Int? = nil
+    var distanceText: String? { distanceMeters.map(formatDistance) }
     var validCoordinate: (latitude: Double, longitude: Double)? {
         guard let latitude, let longitude, latitude.isFinite, longitude.isFinite,
               (-90...90).contains(latitude), (-180...180).contains(longitude) else { return nil }
         return (latitude, longitude)
     }
+}
+/// "320m" under 1 km, "1.4km" up to 10 km, "23km" beyond.
+func formatDistance(_ meters: Int) -> String {
+    let m = max(0, meters)
+    if m < 1000 { return "\(m)m" }
+    let km = Double(m) / 1000
+    return km < 10 ? String(format: "%.1fkm", km) : "\(Int(km.rounded()))km"
 }
 struct PublicPlaceResponse: Decodable { let places: [PublicPlace] }
 struct PlaceSearchFailure: LocalizedError {
@@ -52,27 +63,52 @@ struct PlaceSearchClient {
         configuration.timeoutIntervalForRequest = 12
         var url = (Bundle.main.object(forInfoDictionaryKey: "FoodLogSearchBaseURL") as? String).flatMap(URL.init(string:))
         #if DEBUG
-        url = URL(string: ProcessInfo.processInfo.environment["FOODLOG_SEARCH_BASE_URL"] ?? "http://localhost:8787")
+        // Env var (Xcode scheme) → Info.plist FoodLogSearchBaseURL (e.g. http://192.168.0.12:8787 for device QA
+        // with `--foodlog.allow-lan=true --server.address=0.0.0.0`) → localhost on the simulator.
+        if let env = ProcessInfo.processInfo.environment["FOODLOG_SEARCH_BASE_URL"] { url = URL(string: env) }
+        #if targetEnvironment(simulator)
+        if url == nil { url = URL(string: "http://localhost:8787") }
+        #endif
         #else
         if url?.scheme != "https" { url = nil }
         #endif
         return Self(baseURL: url, session: URLSession(configuration: configuration))
     }()
-    static func request(query: String, baseURL: URL?, path: String = "places") throws -> URLRequest {
+    /// Plain HTTP only to loopback; DEBUG builds also allow LAN hosts for device QA. Release stays https-only otherwise.
+    static func allowsInsecureHost(_ host: String?, debug: Bool = isDebugBuild) -> Bool {
+        guard let host = host?.lowercased() else { return false }
+        if ["localhost", "127.0.0.1", "::1"].contains(host) { return true }
+        guard debug else { return false }
+        if host.hasSuffix(".local") { return true }
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4, parts.allSatisfy({ UInt8($0) != nil }) else { return false }
+        return parts[0] == "10" || (parts[0] == "192" && parts[1] == "168")
+    }
+    #if DEBUG
+    static let isDebugBuild = true
+    #else
+    static let isDebugBuild = false
+    #endif
+    static func request(query: String, baseURL: URL?, path: String = "places", extraItems: [URLQueryItem] = []) throws -> URLRequest {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (1...100).contains(text.count) else { throw PlaceSearchFailure(message: "검색어를 1~100자로 입력해 주세요.") }
         guard let baseURL else { throw PlaceSearchFailure(message: "지금은 검색을 사용할 수 없어요. 직접 기록은 계속 사용할 수 있어요.") }
-        guard baseURL.scheme == "https" || (baseURL.scheme == "http" && ["localhost", "127.0.0.1", "::1"].contains(baseURL.host ?? "")) else {
+        guard baseURL.scheme == "https" || (baseURL.scheme == "http" && allowsInsecureHost(baseURL.host)) else {
             throw PlaceSearchFailure(message: "검색 서비스에 안전하게 연결하지 못했어요.")
         }
         var components = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
-        components.queryItems = [URLQueryItem(name: "q", value: text)]
+        components.queryItems = [URLQueryItem(name: "q", value: text)] + extraItems
         var request = URLRequest(url: components.url!, cachePolicy: .reloadIgnoringLocalCacheData)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         return request
     }
-    static func publicRequest(query: String, baseURL: URL?) throws -> URLRequest {
-        try request(query: query, baseURL: baseURL, path: "public-places")
+    static func publicRequest(query: String, baseURL: URL?, latitude: Double? = nil, longitude: Double? = nil) throws -> URLRequest {
+        var items: [URLQueryItem] = []
+        // The server rejects half a pair, so send location only as a valid pair.
+        if let latitude, let longitude, (-90...90).contains(latitude), (-180...180).contains(longitude) {
+            items = [URLQueryItem(name: "lat", value: String(latitude)), URLQueryItem(name: "lon", value: String(longitude))]
+        }
+        return try request(query: query, baseURL: baseURL, path: "public-places", extraItems: items)
     }
     private func fetch(_ request: URLRequest) async throws -> Data {
         let (data, response) = try await session.data(for: request)
@@ -81,8 +117,8 @@ struct PlaceSearchClient {
         }
         return data
     }
-    func searchPublic(_ query: String) async throws -> [PublicPlace] {
-        let data = try await fetch(Self.publicRequest(query: query, baseURL: baseURL))
+    func searchPublic(_ query: String, latitude: Double? = nil, longitude: Double? = nil) async throws -> [PublicPlace] {
+        let data = try await fetch(Self.publicRequest(query: query, baseURL: baseURL, latitude: latitude, longitude: longitude))
         return try JSONDecoder().decode(PublicPlaceResponse.self, from: data).places.filter { !$0.name.isEmpty }
     }
     func search(_ query: String) async throws -> [SearchPlace] {
@@ -106,6 +142,7 @@ struct PlaceSearchView: View {
     @State private var searched = false
     @State private var attempt = 0
     @State private var selection: SearchPlace?
+    @State private var location = ForegroundMapLocation()
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     init(query: String = "", onUseOwnName: ((String) -> Void)? = nil, onSelectPublicPlace: ((PublicPlace) -> Void)? = nil) {
@@ -185,7 +222,14 @@ struct PlaceSearchView: View {
                                         Text(place.name).font(.headline).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
                                         Label(place.address?.isEmpty == false ? place.address! : "주소 정보 없음", systemImage: "mappin.and.ellipse")
                                             .font(.subheadline).foregroundStyle(.secondary)
-                                        if let category = place.category, !category.isEmpty { EditorialTag(title: category) }
+                                        HStack(spacing: 6) {
+                                            if let distance = place.distanceText {
+                                                Label(distance, systemImage: "location.fill")
+                                                    .font(.caption.weight(.semibold)).foregroundStyle(FoodLogStyle.action)
+                                                    .accessibilityLabel("현재 위치에서 \(distance)")
+                                            }
+                                            if let category = place.category, !category.isEmpty { EditorialTag(title: category) }
+                                        }
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     if onSelectPublicPlace != nil {
@@ -260,7 +304,10 @@ struct PlaceSearchView: View {
             .background(FoodLogStyle.page)
             .navigationTitle("음식점 검색").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("닫기") { dismiss() } } }
-            .task(id: "\(query)\u{0}\(attempt)\u{0}\(phase == .active)") {
+            .onAppear { location.locate(requestPermission: false) } // only if already authorized; never prompts here
+            .onDisappear { location.cancel() }
+            // A location fix arriving after the first search re-runs it nearest-first.
+            .task(id: "\(query)\u{0}\(attempt)\u{0}\(phase == .active)\u{0}\(location.fixSequence)") {
                 results = []; publicResults = []; publicError = nil
                 selection = nil; error = nil; searched = false; loading = false
                 let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -272,7 +319,8 @@ struct PlaceSearchView: View {
                     // Both lookups use only the user's own query; NAVER results never feed the public lookup.
                     let client = PlaceSearchClient.live
                     async let naver = Result { try await client.search(text) }
-                    async let publicData = Result { try await client.searchPublic(text) }
+                    let here = location.coordinate
+                    async let publicData = Result { try await client.searchPublic(text, latitude: here?.latitude, longitude: here?.longitude) }
                     let (naverResult, publicResult) = await (naver, publicData)
                     try Task.checkCancellation()
                     switch publicResult {
