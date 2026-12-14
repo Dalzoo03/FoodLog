@@ -319,7 +319,9 @@ struct PlaceSearchView: View {
             // Old results stay on screen until new ones arrive, so typing never blanks the list.
             .task(id: searchKey) {
                 let text = trimmedQuery
-                guard phase == .active, !text.isEmpty else { publicResults = []; publicError = nil; publicSearched = false; return }
+                // New query: results stay visible, but "done" flags reset so 직접 등록하기 waits for this query's answers.
+                publicSearched = false; publicError = nil
+                guard phase == .active, !text.isEmpty else { publicResults = []; return }
                 do {
                     try await Task.sleep(for: .milliseconds(200))
                     let here = location.coordinate
@@ -334,7 +336,8 @@ struct PlaceSearchView: View {
             }
             .task(id: searchKey) {
                 let text = trimmedQuery
-                guard phase == .active, !text.isEmpty else { results = []; selection = nil; error = nil; searched = false; loading = false; return }
+                searched = false; error = nil
+                guard phase == .active, !text.isEmpty else { results = []; selection = nil; loading = false; return }
                 do {
                     try await Task.sleep(for: .milliseconds(200))
                     loading = true

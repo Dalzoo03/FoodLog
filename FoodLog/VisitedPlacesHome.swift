@@ -40,6 +40,7 @@ private struct VisitedPlacesContent: View {
     /// the next step is queued and presented when the current sheet finishes dismissing.
     @State private var route: HomeAddRoute?
     @State private var nextRoute: HomeAddRoute?
+    @State private var addError: String?
     @Environment(GeofenceService.self) private var detection
     @State private var initialized = false
     @State private var headerHeight: CGFloat = 150
@@ -129,6 +130,9 @@ private struct VisitedPlacesContent: View {
             }
             .background(FoodLogStyle.page)
             .toolbar(.hidden, for: .navigationBar)
+            .alert("가게를 저장하지 못했어요", isPresented: Binding(get: { addError != nil }, set: { if !$0 { addError = nil } })) {
+                Button("확인", role: .cancel) {}
+            } message: { Text(addError ?? "") }
             .sheet(item: $route, onDismiss: {
                 if let next = nextRoute { nextRoute = nil; route = next }
             }) { step in
@@ -136,10 +140,13 @@ private struct VisitedPlacesContent: View {
                 case .search:
                     PlaceSearchView(onUseOwnName: { nextRoute = .newPlace($0) }, onSelectPublicPlace: { place in
                         // Public-data picks only; NAVER results are never saved.
-                        if let saved = try? store.restaurantFromPublic(name: place.name, address: place.address,
-                                                                       latitude: place.validCoordinate?.latitude, longitude: place.validCoordinate?.longitude) {
+                        do {
+                            let saved = try store.restaurantFromPublic(name: place.name, address: place.address,
+                                                                       latitude: place.validCoordinate?.latitude, longitude: place.validCoordinate?.longitude)
                             detection.refresh()
                             nextRoute = .visit(saved.id)
+                        } catch {
+                            addError = "다시 시도하거나 직접 등록해 주세요. (\(error.localizedDescription))"
                         }
                     })
                 case .newPlace(let name):
