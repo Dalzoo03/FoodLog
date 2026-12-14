@@ -64,7 +64,7 @@ import UniformTypeIdentifiers
             let container = try ModelContainer(for: schema, configurations: [config])
             let context = ModelContext(container)
             context.insert(Restaurant(id: placeID, name: "기존 가게", address: "서울", latitude: nil, longitude: nil))
-            context.insert(Visit(id: visitID, restaurantID: placeID, visitedAt: .distantPast, memo: "기존 메모", source: "manual"))
+            context.insert(FoodLogSchemaV1.Visit(id: visitID, restaurantID: placeID, visitedAt: .distantPast, memo: "기존 메모", source: "manual"))
             try context.save()
         }
         let photoID = UUID(), data = image(large: true)
@@ -117,7 +117,7 @@ import UniformTypeIdentifiers
             _ = try store.saveRestaurant(id: placeID, name: "식당", address: "", latitude: "", longitude: "")
             _ = try store.saveVisit(id: id, restaurantID: placeID, visitedAt: .distantPast, memo: "원래 메모", photos: [VisitPhotoDraft(id: photoID, data: image(large: true))])
         }
-        let schema = Schema(versionedSchema: FoodLogSchemaV2.self)
+        let schema = Schema(versionedSchema: FoodLogSchemaV3.self)
         let configuration = ModelConfiguration(schema: schema, url: url, allowsSave: false, cloudKitDatabase: .none)
         let store = DiaryStore(container: try ModelContainer(for: schema, configurations: [configuration]))
         XCTAssertThrowsError(try store.saveVisit(id: id, restaurantID: placeID, visitedAt: .distantPast, memo: "수정", photos: []))

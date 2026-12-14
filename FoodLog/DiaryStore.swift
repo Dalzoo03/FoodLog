@@ -85,13 +85,18 @@ import Observation
         guard visitedAt <= now else { throw DiaryError.invalid("방문일은 현재보다 미래로 저장할 수 없어요.") }
         guard memo.count <= 2000 else { throw DiaryError.invalid("메모는 2,000자까지 입력할 수 있어요.") }
     }
-    func saveVisit(id: UUID, restaurantID: UUID, visitedAt: Date, memo: String, photos: [VisitPhotoDraft]? = nil, now: Date = .now) throws -> Visit {
+    func saveVisit(id: UUID, restaurantID: UUID, visitedAt: Date, memo: String, photos: [VisitPhotoDraft]? = nil,
+                   companions: String = "", menu: String = "", now: Date = .now) throws -> Visit {
         try validateVisit(restaurantID: restaurantID, visitedAt: visitedAt, memo: memo, now: now)
+        let companions = companions.trimmingCharacters(in: .whitespacesAndNewlines)
+        let menu = menu.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard companions.count <= 200, menu.count <= 200 else { throw DiaryError.invalid("누구랑·메뉴는 200자까지 입력할 수 있어요.") }
         if let photos { try VisitPhotoImport.validate(photos) }
         return try commit {
             let visit = try self.visit(id) ?? Visit(id: id, restaurantID: restaurantID, visitedAt: visitedAt, memo: memo, source: "manual")
             if visit.modelContext == nil { context.insert(visit) }
             visit.restaurantID = restaurantID; visit.visitedAt = visitedAt; visit.memo = memo; visit.updatedAt = now
+            visit.companions = companions; visit.menu = menu
             if let photos { try replacePhotos(photos, for: id) }
             let linkedID: UUID? = id
             let linked = FetchDescriptor<VisitCandidate>(predicate: #Predicate { $0.confirmedVisitID == linkedID })
@@ -131,7 +136,18 @@ import Observation
             }
         }
     }
-    func confirm(candidateID: UUID, restaurantID: UUID, visitedAt: Date, memo: String, photos: [VisitPhotoDraft]? = nil, now: Date = .now) throws -> Visit {
+    /// A public-data pick from search: reuses a saved restaurant with the same name and address, else creates one.
+    /// Only public-data fields reach here; NAVER results are never stored.
+    func restaurantFromPublic(name: String, address: String?, latitude: Double?, longitude: Double?) throws -> Restaurant {
+        let key = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let address = key(address ?? "")
+        if let existing = try restaurants().first(where: { key($0.name) == key(name) && key($0.address) == address }) { return existing }
+        let pair = latitude.flatMap { a in longitude.map { (a, $0) } }
+        return try saveRestaurant(id: UUID(), name: name, address: address,
+                                  latitude: pair.map { String($0.0) } ?? "", longitude: pair.map { String($0.1) } ?? "")
+    }
+    func confirm(candidateID: UUID, restaurantID: UUID, visitedAt: Date, memo: String, photos: [VisitPhotoDraft]? = nil,
+                 companions: String = "", menu: String = "", now: Date = .now) throws -> Visit {
         guard let candidate = try candidates().first(where: { $0.id == candidateID }) else { throw DiaryError.invalid("이 후보는 더 이상 존재하지 않아요.") }
         if let existingID = candidate.confirmedVisitID {
             guard let visit = try self.visit(existingID) else { throw DiaryError.invalid("연결된 방문 기록이 삭제되었어요.") }
@@ -144,6 +160,8 @@ import Observation
         if let photos { try VisitPhotoImport.validate(photos) }
         return try commit {
             let visit = Visit(id: UUID(), restaurantID: restaurantID, visitedAt: visitedAt, memo: memo, source: candidate.isSimulated ? "simulation" : "geofence")
+            visit.companions = companions.trimmingCharacters(in: .whitespacesAndNewlines)
+            visit.menu = menu.trimmingCharacters(in: .whitespacesAndNewlines)
             context.insert(visit)
             if let photos { try replacePhotos(photos, for: visit.id) }
             candidate.selectedRestaurantID = restaurantID; candidate.confirmedVisitID = visit.id; candidate.status = "confirmed"

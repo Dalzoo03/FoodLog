@@ -27,6 +27,10 @@ import SwiftData
     var source: String
     var createdAt: Date
     var updatedAt: Date
+    /// Who the user ate with (free text). Added in FoodLogSchemaV3.
+    var companions: String = ""
+    /// What the user ate (free text). Added in FoodLogSchemaV3.
+    var menu: String = ""
 
     init(id: UUID, restaurantID: UUID, visitedAt: Date, memo: String, source: String) {
         self.id = id; self.restaurantID = restaurantID; self.visitedAt = visitedAt
@@ -88,20 +92,47 @@ import SwiftData
 enum FoodLogSchemaV1: VersionedSchema {
     static var versionIdentifier: Schema.Version { .init(1, 0, 0) }
     static var models: [any PersistentModel.Type] {
-        [Restaurant.self, Visit.self, VisitCandidate.self, RegionSession.self, NotificationAttempt.self]
+        [Restaurant.self, FoodLogSchemaV1.Visit.self, VisitCandidate.self, RegionSession.self, NotificationAttempt.self]
+    }
+    /// Frozen V1/V2 shape of `Visit` (no companions/menu) so old stores keep a matching schema hash.
+    @Model final class Visit {
+        @Attribute(.unique) var id: UUID
+        var restaurantID: UUID
+        var visitedAt: Date
+        var visitTimeZoneID: String
+        var memo: String
+        var source: String
+        var createdAt: Date
+        var updatedAt: Date
+
+        init(id: UUID, restaurantID: UUID, visitedAt: Date, memo: String, source: String) {
+            self.id = id; self.restaurantID = restaurantID; self.visitedAt = visitedAt
+            self.memo = memo; self.source = source; self.visitTimeZoneID = TimeZone.current.identifier
+            self.createdAt = .now; self.updatedAt = .now
+        }
     }
 }
 enum FoodLogSchemaV2: VersionedSchema {
     static var versionIdentifier: Schema.Version { .init(2, 0, 0) }
     static var models: [any PersistentModel.Type] { FoodLogSchemaV1.models + [VisitPhoto.self] }
 }
+/// Adds `Visit.companions` and `Visit.menu` (both default "").
+enum FoodLogSchemaV3: VersionedSchema {
+    static var versionIdentifier: Schema.Version { .init(3, 0, 0) }
+    static var models: [any PersistentModel.Type] {
+        [Restaurant.self, Visit.self, VisitCandidate.self, RegionSession.self, NotificationAttempt.self, VisitPhoto.self]
+    }
+}
 enum FoodLogMigrationPlan: SchemaMigrationPlan {
-    static var schemas: [any VersionedSchema.Type] { [FoodLogSchemaV1.self, FoodLogSchemaV2.self] }
-    static var stages: [MigrationStage] { [.lightweight(fromVersion: FoodLogSchemaV1.self, toVersion: FoodLogSchemaV2.self)] }
+    static var schemas: [any VersionedSchema.Type] { [FoodLogSchemaV1.self, FoodLogSchemaV2.self, FoodLogSchemaV3.self] }
+    static var stages: [MigrationStage] {
+        [.lightweight(fromVersion: FoodLogSchemaV1.self, toVersion: FoodLogSchemaV2.self),
+         .lightweight(fromVersion: FoodLogSchemaV2.self, toVersion: FoodLogSchemaV3.self)]
+    }
 }
 enum FoodLogData {
     static func container(inMemory: Bool = false, url: URL? = nil) throws -> ModelContainer {
-        let schema = Schema(versionedSchema: FoodLogSchemaV2.self)
+        let schema = Schema(versionedSchema: FoodLogSchemaV3.self)
         let configuration: ModelConfiguration
         if let url {
             configuration = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)

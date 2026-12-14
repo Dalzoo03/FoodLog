@@ -131,7 +131,9 @@ private struct VisitedPlacesContent: View {
                 guard !initialized else { return }
                 initialized = true
                 camera = savedPlacesCamera
-                location.locate(requestPermission: false)
+                // First launch: ask once (system prompt) so the map and nearest-first search work right away.
+                // Denying keeps saved places, visits and manual entry fully usable.
+                location.locate(requestPermission: location.authorization == .notDetermined)
             }
             .onChange(of: mapped.map(\.id)) { _, _ in
                 if !camera.positionedByUser { camera = savedPlacesCamera }
@@ -418,6 +420,7 @@ private struct VisitedPlacesContent: View {
                 if let latest = place.latestVisit, !latest.memo.isEmpty {
                     Text(latest.memo).font(.subheadline).foregroundStyle(FoodLogStyle.ink).lineLimit(3)
                 }
+                if let latest = place.latestVisit { VisitDetailChips(companions: latest.companions, menu: latest.menu) }
                 statusBadges(place)
             }
             .padding(18).frame(maxWidth: .infinity, alignment: .leading)
@@ -439,6 +442,7 @@ private struct VisitedPlacesContent: View {
             if let latest = place.latestVisit {
                 Text(latest.formatted(.dateTime.year().month(.abbreviated).day().hour().minute())).font(.caption).foregroundStyle(.secondary)
                 if !latest.memo.isEmpty { Text(latest.memo).font(.subheadline).foregroundStyle(FoodLogStyle.ink).lineLimit(3) }
+                VisitDetailChips(companions: latest.companions, menu: latest.menu)
             } else { Text("아직 방문 기록이 없어요").font(.caption).foregroundStyle(.secondary) }
             statusBadges(place)
         }
