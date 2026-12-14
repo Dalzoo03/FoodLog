@@ -89,6 +89,41 @@ import SwiftData
     }
 }
 
+/// A finished stay (CLVisit) that may have been a meal. Raw coordinates stay on this device only.
+@Model final class DwellEvent {
+    @Attribute(.unique) var id: UUID
+    var latitude: Double
+    var longitude: Double
+    var horizontalAccuracy: Double
+    var arrivalDate: Date
+    var departureDate: Date
+    var receivedAt: Date
+    var status: String          // pending / confirmed / dismissed
+    var confirmedVisitID: UUID?
+
+    init(id: UUID = UUID(), latitude: Double, longitude: Double, horizontalAccuracy: Double,
+         arrivalDate: Date, departureDate: Date, receivedAt: Date) {
+        self.id = id; self.latitude = latitude; self.longitude = longitude
+        self.horizontalAccuracy = horizontalAccuracy; self.arrivalDate = arrivalDate
+        self.departureDate = departureDate; self.receivedAt = receivedAt; self.status = "pending"
+    }
+}
+
+/// A place the user never wants meal prompts for (home, office).
+@Model final class IgnoredZone {
+    @Attribute(.unique) var id: UUID
+    var label: String
+    var latitude: Double
+    var longitude: Double
+    var radiusMeters: Double
+    var createdAt: Date
+
+    init(id: UUID = UUID(), label: String, latitude: Double, longitude: Double, radiusMeters: Double, createdAt: Date = .now) {
+        self.id = id; self.label = label; self.latitude = latitude; self.longitude = longitude
+        self.radiusMeters = radiusMeters; self.createdAt = createdAt
+    }
+}
+
 enum FoodLogSchemaV1: VersionedSchema {
     static var versionIdentifier: Schema.Version { .init(1, 0, 0) }
     static var models: [any PersistentModel.Type] {
@@ -123,16 +158,24 @@ enum FoodLogSchemaV3: VersionedSchema {
         [Restaurant.self, Visit.self, VisitCandidate.self, RegionSession.self, NotificationAttempt.self, VisitPhoto.self]
     }
 }
+/// Adds DwellEvent and IgnoredZone for auto visit detection.
+enum FoodLogSchemaV4: VersionedSchema {
+    static var versionIdentifier: Schema.Version { .init(4, 0, 0) }
+    static var models: [any PersistentModel.Type] { FoodLogSchemaV3.models + [DwellEvent.self, IgnoredZone.self] }
+}
 enum FoodLogMigrationPlan: SchemaMigrationPlan {
-    static var schemas: [any VersionedSchema.Type] { [FoodLogSchemaV1.self, FoodLogSchemaV2.self, FoodLogSchemaV3.self] }
+    static var schemas: [any VersionedSchema.Type] {
+        [FoodLogSchemaV1.self, FoodLogSchemaV2.self, FoodLogSchemaV3.self, FoodLogSchemaV4.self]
+    }
     static var stages: [MigrationStage] {
         [.lightweight(fromVersion: FoodLogSchemaV1.self, toVersion: FoodLogSchemaV2.self),
-         .lightweight(fromVersion: FoodLogSchemaV2.self, toVersion: FoodLogSchemaV3.self)]
+         .lightweight(fromVersion: FoodLogSchemaV2.self, toVersion: FoodLogSchemaV3.self),
+         .lightweight(fromVersion: FoodLogSchemaV3.self, toVersion: FoodLogSchemaV4.self)]
     }
 }
 enum FoodLogData {
     static func container(inMemory: Bool = false, url: URL? = nil) throws -> ModelContainer {
-        let schema = Schema(versionedSchema: FoodLogSchemaV3.self)
+        let schema = Schema(versionedSchema: FoodLogSchemaV4.self)
         let configuration: ModelConfiguration
         if let url {
             configuration = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)

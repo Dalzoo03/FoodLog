@@ -112,6 +112,29 @@ class PlaceStoreTests {
             assertEquals(400, e.status());
         }
     }
+    @Test void nearbyReturnsOpenPlacesInsideRadiusByHaversineDistance() {
+        // ~1 m of latitude = 0.000009°. Center 37.5445, 127.0560.
+        var closed = new PublicPlaceInput(Source.SEOUL_GENERAL, "geo", "closed", "폐업 식당", "x", "", 37.5446, 127.0560, BusinessStatus.CLOSED, "x");
+        store.importCatalog(new CatalogFile("EPSG:4326", List.of(
+                at("b", "2층 국밥", 37.5445 + 0.00054, 127.0560),   // ~60 m
+                at("a", "1층 카페", 37.5445 + 0.00018, 127.0560),   // ~20 m
+                at("out", "길건너", 37.5445 + 0.00135, 127.0560),  // ~150 m
+                at("none", "좌표없음", null, null), closed)));
+        var found = store.nearby(37.5445, 127.0560, 100, 10);
+        assertEquals(List.of("1층 카페", "2층 국밥"), found.stream().map(PublicPlace::name).toList());
+        assertEquals(20, found.get(0).distanceMeters(), 1);
+        assertEquals(60, found.get(1).distanceMeters(), 1);
+        assertEquals(3, store.nearby(37.5445, 127.0560, 200, null).size());
+        assertEquals(1, store.nearby(37.5445, 127.0560, null, 1).size());
+    }
+    @Test void nearbyRejectsBadParameters() {
+        Object[][] bad = {{null, 127.0, 100, 10}, {37.5, null, 100, 10}, {91.0, 127.0, 100, 10},
+                {37.5, 127.0, 29, 10}, {37.5, 127.0, 501, 10}, {37.5, 127.0, 100, 0}, {37.5, 127.0, 100, 31}};
+        for (var b : bad) {
+            var e = assertThrows(ApiException.class, () -> store.nearby((Double) b[0], (Double) b[1], (Integer) b[2], (Integer) b[3]));
+            assertEquals(400, e.status());
+        }
+    }
     @Test void haversineDistanceMatchesKnownLength() {
         // One degree of latitude is ~111.2 km on the mean-radius sphere.
         assertEquals(111_195, PlaceStore.distanceMeters(37.0, 127.0, 38.0, 127.0), 1);

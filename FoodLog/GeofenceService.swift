@@ -5,6 +5,7 @@ import UIKit
 import UserNotifications
 
 struct CandidateRoute: Identifiable { let id: UUID }
+struct DwellRoute: Identifiable { let id: UUID }
 
 @MainActor @Observable final class GeofenceService: NSObject, @preconcurrency CLLocationManagerDelegate, UNUserNotificationCenterDelegate {
     let store: DiaryStore
@@ -17,6 +18,12 @@ struct CandidateRoute: Identifiable { let id: UUID }
     var lastEvent = "아직 수신한 지역 이벤트가 없어요."
     var errorMessage: String?
     var route: CandidateRoute?
+    var dwellRoute: DwellRoute?
+    static let dwellEnabledKey = "autoVisitDwellEnabled"
+    static let dwellNotificationDatesKey = "autoVisitDwellNotificationDates"
+    /// Opt-in for CLVisit-based "식사하셨나요?" prompts at any restaurant (needs Always permission).
+    var dwellEnabled = UserDefaults.standard.bool(forKey: GeofenceService.dwellEnabledKey)
+    var dwellStatus = "주변 체류 감지 꺼짐"
     private let regionPrefix = GeofenceRegion.prefix
 
     init(store: DiaryStore) {
@@ -38,6 +45,7 @@ struct CandidateRoute: Identifiable { let id: UUID }
         fullAccuracy = manager.accuracyAuthorization == .fullAccuracy
         do { try store.maintain(); try reconcile() }
         catch { errorMessage = "저장된 설정을 불러오지 못했어요. 데이터를 보존한 채 다시 시도해 주세요." }
+        applyDwellMonitoring()
         Task { await updateNotificationStatus(); await cleanNotifications() }
     }
     private func updateNotificationStatus() async { notificationStatus = await notifications.notificationSettings().authorizationStatus }
@@ -68,6 +76,73 @@ struct CandidateRoute: Identifiable { let id: UUID }
         manager.startMonitoring(for: region)
     }
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) { refresh() }
+
+    // MARK: CLVisit dwell detection
+    func setDwellEnabled(_ enabled: Bool) {
+        dwellEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: Self.dwellEnabledKey)
+        if enabled && locationStatus != .authorizedAlways { requestAlways() }
+        applyDwellMonitoring()
+    }
+    private func applyDwellMonitoring() {
+        // stop/start are idempotent; visit monitoring relaunches the app in the background when a stay ends.
+        guard dwellEnabled else { manager.stopMonitoringVisits(); dwellStatus = "주변 체류 감지 꺼짐"; return }
+        guard locationStatus == .authorizedAlways else {
+            manager.stopMonitoringVisits(); dwellStatus = "설정 대기 · 위치 ‘항상’ 허용이 필요해요."; return
+        }
+        manager.startMonitoringVisits()
+        dwellStatus = "켜짐 · 20분 이상 머문 뒤 떠나면 확인을 요청해요."
+    }
+    func locationManager(_ manager: CLLocationManager, didVisit visit: CLVisit) {
+        guard dwellEnabled else { return }
+        handleDwell(DwellSample(latitude: visit.coordinate.latitude, longitude: visit.coordinate.longitude,
+                                horizontalAccuracy: visit.horizontalAccuracy,
+                                arrivalDate: visit.arrivalDate, departureDate: visit.departureDate), simulated: false)
+    }
+    func handleDwell(_ sample: DwellSample, simulated: Bool) {
+        do {
+            guard let event = try store.recordDwell(sample) else {
+                lastEvent = (simulated ? "모의 체류" : "체류 이벤트") + " · 조건(20분~4시간, 정확도, 무시 구역, 중복)에 맞지 않아 건너뛰었어요."
+                return
+            }
+            lastEvent = (simulated ? "모의 체류 저장 · " : "체류 저장 · ") + Date.now.formatted(date: .omitted, time: .shortened)
+            // Simulated stays are saved for review but never fire a real local notification.
+            if !simulated { Task { await notifyDwell(event.id) } }
+        } catch { errorMessage = "체류 기록을 저장하지 못했어요." }
+    }
+    #if DEBUG
+    /// Creates a finished 25-minute stay at the last known location (or 성수동) to test the whole flow.
+    func simulateDwell() {
+        let here = manager.location?.coordinate ?? CLLocationCoordinate2D(latitude: 37.5445, longitude: 127.0560)
+        handleDwell(DwellSample(latitude: here.latitude, longitude: here.longitude, horizontalAccuracy: 40,
+                                arrivalDate: .now.addingTimeInterval(-25 * 60), departureDate: .now), simulated: true)
+    }
+    #endif
+    /// Dwell prompts sent today; region alerts count these against the shared 3-per-day budget.
+    private func dwellAlertDates(on now: Date, calendar: Calendar) -> [Date] {
+        (UserDefaults.standard.array(forKey: Self.dwellNotificationDatesKey) as? [Date] ?? []).filter { calendar.isDate($0, inSameDayAs: now) }
+    }
+    private func notifyDwell(_ id: UUID) async {
+        let settings = await notifications.notificationSettings()
+        guard [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus) else { return }
+        let calendar = Calendar.current, now = Date.now
+        let dates = dwellAlertDates(on: now, calendar: calendar)
+        let regionAlerts = ((try? store.attempts()) ?? []).filter { calendar.isDate($0.reservedAt, inSameDayAs: now) }.count
+        guard DwellPolicy.allowsNotification(now: now, earlierToday: dates.count + regionAlerts, calendar: calendar) else { return }
+        UserDefaults.standard.set(dates + [now], forKey: Self.dwellNotificationDatesKey)
+        let content = UNMutableNotificationContent()
+        content.title = "방금 머문 곳에서 식사하셨나요?"
+        content.body = "주변 가게 후보를 준비했어요. 맞는 곳을 골라 기록해 보세요."
+        content.sound = .default
+        content.userInfo = ["dwellID": id.uuidString]
+        do { try await notifications.add(UNNotificationRequest(identifier: "dwell-" + id.uuidString, content: content, trigger: nil)) }
+        catch { errorMessage = "알림 요청에 실패했어요. 체류 기록은 확인 대기에 보관했어요." }
+    }
+    func cancelDwellNotification(_ id: UUID) {
+        let ids = ["dwell-" + id.uuidString]
+        notifications.removePendingNotificationRequests(withIdentifiers: ids)
+        notifications.removeDeliveredNotifications(withIdentifiers: ids)
+    }
     func locationManager(_ manager: CLLocationManager, didStartMonitoringFor region: CLRegion) {
         guard activeRestaurant(for: region) != nil else { manager.stopMonitoring(for: region); return }
         monitoringStatus = "시스템 등록 성공 · 실제 감지는 현장 확인 필요"
@@ -134,7 +209,8 @@ struct CandidateRoute: Identifiable { let id: UUID }
         do {
             guard let candidate = try store.candidates().first(where: { $0.id == candidateID && $0.status == "pending" && !$0.isSimulated }),
                   let place = try store.restaurants().first(where: { $0.id == candidate.proposedRestaurantID && $0.monitoringEnabled }),
-                  let attempt = try store.reserveNotification(candidateID: candidateID) else { return }
+                  let attempt = try store.reserveNotification(candidateID: candidateID,
+                                                             otherAlertsToday: dwellAlertDates(on: .now, calendar: .current).count) else { return }
             let attemptID = attempt.id
             let content = UNMutableNotificationContent()
             content.title = "방문 기록을 남길까요?"
@@ -162,9 +238,10 @@ struct CandidateRoute: Identifiable { let id: UUID }
                 return pending + delivered
             }, validIDs: {
                 let enabledIDs = Set(try self.store.restaurants().filter(\.monitoringEnabled).map(\.id))
+                let dwells = try self.store.dwellEvents().filter { $0.status == "pending" }.map { "dwell-" + $0.id.uuidString }
                 return Set(try self.store.candidates().filter { candidate in
                     candidate.status == "pending" && enabledIDs.contains(candidate.proposedRestaurantID)
-                }.map { "candidate-" + $0.id.uuidString })
+                }.map { "candidate-" + $0.id.uuidString } + dwells)
             })
             notifications.removePendingNotificationRequests(withIdentifiers: stale)
             notifications.removeDeliveredNotifications(withIdentifiers: stale)
@@ -173,6 +250,9 @@ struct CandidateRoute: Identifiable { let id: UUID }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
         let value = response.notification.request.content.userInfo["candidateID"] as? String
         if let value, let id = UUID(uuidString: value) { Task { @MainActor in self.route = CandidateRoute(id: id) } }
+        if let value = response.notification.request.content.userInfo["dwellID"] as? String, let id = UUID(uuidString: value) {
+            Task { @MainActor in self.dwellRoute = DwellRoute(id: id) }
+        }
         completionHandler()
     }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {

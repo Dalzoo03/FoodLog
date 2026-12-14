@@ -121,6 +121,25 @@ struct PlaceSearchClient {
         let data = try await fetch(Self.publicRequest(query: query, baseURL: baseURL, latitude: latitude, longitude: longitude))
         return try JSONDecoder().decode(PublicPlaceResponse.self, from: data).places.filter { !$0.name.isEmpty }
     }
+    static func nearbyRequest(latitude: Double, longitude: Double, radiusMeters: Int, limit: Int, baseURL: URL?) throws -> URLRequest {
+        guard let baseURL else { throw PlaceSearchFailure(message: "지금은 검색을 사용할 수 없어요. 저장한 가게에서 골라 주세요.") }
+        guard baseURL.scheme == "https" || (baseURL.scheme == "http" && allowsInsecureHost(baseURL.host)) else {
+            throw PlaceSearchFailure(message: "검색 서비스에 안전하게 연결하지 못했어요.")
+        }
+        guard (-90...90).contains(latitude), (-180...180).contains(longitude) else { throw PlaceSearchFailure(message: "위치가 올바르지 않아요.") }
+        var components = URLComponents(url: baseURL.appendingPathComponent("public-places/nearby"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "lat", value: String(latitude)), URLQueryItem(name: "lon", value: String(longitude)),
+                                 URLQueryItem(name: "radiusMeters", value: String(min(500, max(30, radiusMeters)))),
+                                 URLQueryItem(name: "limit", value: String(min(30, max(1, limit))))]
+        var request = URLRequest(url: components.url!, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        return request
+    }
+    /// Open public-data places around a finished stay, nearest first (auto visit matching).
+    func searchNearby(latitude: Double, longitude: Double, radiusMeters: Int, limit: Int = 5) async throws -> [PublicPlace] {
+        let data = try await fetch(Self.nearbyRequest(latitude: latitude, longitude: longitude, radiusMeters: radiusMeters, limit: limit, baseURL: baseURL))
+        return try JSONDecoder().decode(PublicPlaceResponse.self, from: data).places.filter { !$0.name.isEmpty }
+    }
     func search(_ query: String) async throws -> [SearchPlace] {
         let data = try await fetch(Self.request(query: query, baseURL: baseURL))
         return try JSONDecoder().decode(PlaceSearchResponse.self, from: data).places.filter {

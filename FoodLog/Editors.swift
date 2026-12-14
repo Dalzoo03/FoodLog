@@ -188,6 +188,7 @@ struct VisitEditor: View {
     let candidate: VisitCandidate?
     let pickRestaurantImmediately: Bool
     var onSaved: (() -> Void)?
+    var onSavedVisitID: ((UUID) -> Void)?
     @Environment(DiaryStore.self) private var store
     @Environment(GeofenceService.self) private var detection
     @Environment(\.dismiss) private var dismiss
@@ -218,10 +219,12 @@ struct VisitEditor: View {
     @State private var photoRevision = 0
     @State private var photosLoaded = false
 
-    init(visit: Visit? = nil, restaurantID: UUID? = nil, candidate: VisitCandidate? = nil, pickRestaurantImmediately: Bool = false, onSaved: (() -> Void)? = nil) {
+    init(visit: Visit? = nil, restaurantID: UUID? = nil, candidate: VisitCandidate? = nil, visitedAt: Date? = nil,
+         pickRestaurantImmediately: Bool = false, onSaved: (() -> Void)? = nil, onSavedVisitID: ((UUID) -> Void)? = nil) {
         self.visit = visit; self.candidate = candidate; self.pickRestaurantImmediately = pickRestaurantImmediately; self.onSaved = onSaved
+        self.onSavedVisitID = onSavedVisitID
         let startRestaurantID = visit?.restaurantID ?? restaurantID ?? candidate?.proposedRestaurantID
-        let startVisitedAt = visit?.visitedAt ?? candidate?.detectedAt ?? .now
+        let startVisitedAt = visit?.visitedAt ?? candidate?.detectedAt ?? visitedAt ?? .now
         let startMemo = visit?.memo ?? ""
         _id = State(initialValue: visit?.id ?? UUID())
         _restaurantID = State(initialValue: startRestaurantID)
@@ -443,6 +446,7 @@ struct VisitEditor: View {
             } else {
                 _ = try store.saveVisit(id: id, restaurantID: restaurantID, visitedAt: visitedAt, memo: memo, photos: photos,
                                         companions: companions, menu: menu)
+                onSavedVisitID?(id)
             }
             dismiss()
             onSaved?()
