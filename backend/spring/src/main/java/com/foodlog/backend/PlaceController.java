@@ -23,6 +23,11 @@ public class PlaceController {
             @RequestParam(required = false) Double lat, @RequestParam(required = false) Double lon) {
         return Map.of("places", store.search(q, includeClosed, lat, lon));
     }
+    @GetMapping("/public-places/nearby") public Map<String, List<PublicPlace>> nearby(
+            @RequestParam(required = false) Double lat, @RequestParam(required = false) Double lon,
+            @RequestParam(required = false) Integer radiusMeters, @RequestParam(required = false) Integer limit) {
+        return Map.of("places", store.nearby(lat, lon, radiusMeters, limit));
+    }
     @GetMapping("/public-places/{id}") public PublicPlace publicPlace(@PathVariable UUID id) { return store.publicPlace(id); }
     @GetMapping("/restaurants") public Map<String, List<Restaurant>> restaurants(@RequestParam(defaultValue = "0") int offset) {
         return Map.of("restaurants", store.restaurants(offset));

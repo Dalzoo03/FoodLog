@@ -138,6 +138,49 @@ import Observation
     }
     /// A public-data pick from search: reuses a saved restaurant with the same name and address, else creates one.
     /// Only public-data fields reach here; NAVER results are never stored.
+    // MARK: Auto visit (dwell) events
+    func dwellEvents() throws -> [DwellEvent] {
+        try context.fetch(FetchDescriptor<DwellEvent>(sortBy: [SortDescriptor(\.arrivalDate, order: .reverse)]))
+    }
+    func ignoredZones() throws -> [IgnoredZone] { try context.fetch(FetchDescriptor<IgnoredZone>()) }
+    /// Stores a stay that passes DwellPolicy; returns nil when the policy rejects it.
+    func recordDwell(_ sample: DwellSample, now: Date = .now) throws -> DwellEvent? {
+        guard case .accept = DwellPolicy.evaluate(sample, ignoredZones: try ignoredZones(), existing: try dwellEvents()) else { return nil }
+        return try commit {
+            let event = DwellEvent(latitude: sample.latitude, longitude: sample.longitude, horizontalAccuracy: sample.horizontalAccuracy,
+                                   arrivalDate: sample.arrivalDate, departureDate: sample.departureDate, receivedAt: now)
+            context.insert(event)
+            return event
+        }
+    }
+    private func dwell(_ id: UUID) throws -> DwellEvent {
+        let key = id
+        guard let event = try context.fetch(FetchDescriptor<DwellEvent>(predicate: #Predicate { $0.id == key })).first else {
+            throw DiaryError.invalid("이 체류 기록은 더 이상 없어요.")
+        }
+        return event
+    }
+    func dismissDwell(_ id: UUID) throws {
+        try commit { try dwell(id).status = "dismissed" }
+    }
+    func confirmDwell(_ id: UUID, visitID: UUID) throws {
+        try commit { let event = try dwell(id); event.status = "confirmed"; event.confirmedVisitID = visitID }
+    }
+    /// "이 위치 무시": remembers the zone (at least 150 m) and closes every pending stay inside it.
+    @discardableResult
+    func ignoreDwellLocation(_ id: UUID, label: String = "무시한 위치") throws -> IgnoredZone {
+        try commit {
+            let event = try dwell(id)
+            let zone = IgnoredZone(label: label, latitude: event.latitude, longitude: event.longitude,
+                                   radiusMeters: max(150, event.horizontalAccuracy))
+            context.insert(zone)
+            for other in try dwellEvents() where other.status == "pending"
+                && DwellPolicy.distanceMeters(zone.latitude, zone.longitude, other.latitude, other.longitude) <= zone.radiusMeters {
+                other.status = "dismissed"
+            }
+            return zone
+        }
+    }
     func restaurantFromPublic(name: String, address: String?, latitude: Double?, longitude: Double?) throws -> Restaurant {
         let key = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines) }
         let address = key(address ?? "")

@@ -5,6 +5,7 @@ struct DiaryRootView: View {
     @Environment(GeofenceService.self) private var detection
     @Environment(\.scenePhase) private var phase
     @Query(filter: #Predicate<VisitCandidate> { $0.status == "pending" }) private var pending: [VisitCandidate]
+    @Query(filter: #Predicate<DwellEvent> { $0.status == "pending" }) private var pendingDwells: [DwellEvent]
     @State private var selectedTab = 0
     var body: some View {
         @Bindable var detection = detection
@@ -12,7 +13,7 @@ struct DiaryRootView: View {
             VisitedPlacesHomeView(pendingCount: pending.count, onOpenCandidates: { selectedTab = 2 })
                 .tabItem { Label("기록", systemImage: "book.closed") }.tag(0)
             RestaurantListView().tabItem { Label("가게", systemImage: "fork.knife") }.tag(1)
-            CandidateListView().tabItem { Label("확인 대기", systemImage: "tray") }.badge(pending.count).tag(2)
+            CandidateListView().tabItem { Label("확인 대기", systemImage: "tray") }.badge(pending.count + pendingDwells.count).tag(2)
             DetectionView().tabItem { Label("자동 감지", systemImage: "location.circle") }.tag(3)
         }
         // Dark olive dock where the system honors bar backgrounds (pre-glass tab bars); the iOS 26+ glass bar keeps its material.
@@ -21,6 +22,7 @@ struct DiaryRootView: View {
         .toolbarColorScheme(.dark, for: .tabBar)
         .onChange(of: phase) { _, value in if value == .active { detection.refresh() } }
         .sheet(item: $detection.route) { route in CandidateDestination(candidateID: route.id) }
+        .sheet(item: $detection.dwellRoute) { route in DwellReviewView(eventID: route.id) }
         .alert("확인이 필요해요", isPresented: Binding(get: { detection.errorMessage != nil }, set: { if !$0 { detection.errorMessage = nil } })) {
             Button("확인") { detection.errorMessage = nil }
         } message: { Text(detection.errorMessage ?? "") }
@@ -365,6 +367,7 @@ struct CandidateListView: View {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     Text("빠뜨린 한 끼가 있나요?").font(.system(.title, design: .rounded, weight: .bold)).foregroundStyle(FoodLogStyle.ink)
                     Text("근처에서 감지된 가게를 모았어요.\n직접 확인한 방문만 기록에 담겨요.").font(.subheadline).foregroundStyle(.secondary)
+                    DwellPendingSection()
                     JournalSectionHeading(title: "방문 후보", detail: "\(candidates.count)개 확인 대기")
                     if candidates.isEmpty {
                         JournalEmptyView(title: "확인할 방문이 없어요", message: "새로운 후보가 생기면 이곳에 준비해 둘게요. 기다리는 동안 직접 식사 기록을 남길 수 있어요.", systemImage: "tray")

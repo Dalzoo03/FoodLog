@@ -70,4 +70,14 @@ final class PlaceSearchTests: XCTestCase {
         }
         XCTAssertTrue(PlaceSearchClient.allowsInsecureHost("localhost", debug: false))
     }
+    func testNearbyRequestClampsRadiusAndLimit() throws {
+        let request = try PlaceSearchClient.nearbyRequest(latitude: 37.5445, longitude: 127.056, radiusMeters: 999, limit: 0,
+                                                          baseURL: URL(string: "http://localhost:8787")!)
+        let components = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!
+        XCTAssertEqual(components.path, "/public-places/nearby")
+        let items = Dictionary(uniqueKeysWithValues: components.queryItems!.map { ($0.name, $0.value ?? "") })
+        XCTAssertEqual(items["radiusMeters"], "500"); XCTAssertEqual(items["limit"], "1"); XCTAssertEqual(items["lat"], "37.5445")
+        XCTAssertThrowsError(try PlaceSearchClient.nearbyRequest(latitude: 99, longitude: 127, radiusMeters: 100, limit: 5, baseURL: URL(string: "http://localhost:8787")))
+        XCTAssertThrowsError(try PlaceSearchClient.nearbyRequest(latitude: 37, longitude: 127, radiusMeters: 100, limit: 5, baseURL: nil))
+    }
 }

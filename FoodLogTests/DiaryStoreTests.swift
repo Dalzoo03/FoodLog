@@ -160,7 +160,7 @@ final class DiaryStoreTests: XCTestCase {
             let writable = DiaryStore(container: try FoodLogData.container(url: url))
             _ = try restaurant(writable)
         }
-        let schema = Schema(versionedSchema: FoodLogSchemaV3.self)
+        let schema = Schema(versionedSchema: FoodLogSchemaV4.self)
         let configuration = ModelConfiguration(schema: schema, url: url, allowsSave: false, cloudKitDatabase: .none)
         let store = DiaryStore(container: try ModelContainer(for: schema, configurations: [configuration]))
         XCTAssertThrowsError(try restaurant(store))
@@ -260,5 +260,83 @@ final class VisitDetailTests: XCTestCase {
         XCTAssertTrue(a === b)
         let selected = PinImageCache.image(.init(title: nil, symbol: "fork.knife", savedOnly: false, selected: true, dark: false))
         XCTAssertGreaterThan(selected.size.width, a.size.width)
+    }
+}
+
+@MainActor
+final class DwellPolicyTests: XCTestCase {
+    let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    func sample(minutes: Double, accuracy: Double = 40, lat: Double = 37.5445, lon: Double = 127.0560, start: Date? = nil) -> DwellSample {
+        let arrival = start ?? t0
+        return DwellSample(latitude: lat, longitude: lon, horizontalAccuracy: accuracy, arrivalDate: arrival,
+                           departureDate: arrival.addingTimeInterval(minutes * 60))
+    }
+    func testDurationAccuracyAndIncompleteVisits() {
+        XCTAssertEqual(DwellPolicy.evaluate(sample(minutes: 19.9), ignoredZones: [], existing: []), .reject(.tooShort))
+        XCTAssertEqual(DwellPolicy.evaluate(sample(minutes: 20), ignoredZones: [], existing: []), .accept(radiusMeters: 50))
+        XCTAssertEqual(DwellPolicy.evaluate(sample(minutes: 240), ignoredZones: [], existing: []), .accept(radiusMeters: 50))
+        XCTAssertEqual(DwellPolicy.evaluate(sample(minutes: 241), ignoredZones: [], existing: []), .reject(.tooLong))
+        XCTAssertEqual(DwellPolicy.evaluate(sample(minutes: 30, accuracy: 151), ignoredZones: [], existing: []), .reject(.inaccurate))
+        XCTAssertEqual(DwellPolicy.evaluate(sample(minutes: 30, accuracy: -1), ignoredZones: [], existing: []), .reject(.inaccurate))
+        var open = sample(minutes: 30); open.departureDate = .distantFuture
+        XCTAssertEqual(DwellPolicy.evaluate(open, ignoredZones: [], existing: []), .reject(.incomplete))
+        var unknown = sample(minutes: 30); unknown.arrivalDate = .distantPast
+        XCTAssertEqual(DwellPolicy.evaluate(unknown, ignoredZones: [], existing: []), .reject(.incomplete))
+    }
+    func testSearchRadiusClamps() {
+        XCTAssertEqual(DwellPolicy.searchRadius(accuracy: 10), 50)
+        XCTAssertEqual(DwellPolicy.searchRadius(accuracy: 80.4), 80)
+        XCTAssertEqual(DwellPolicy.searchRadius(accuracy: 150), 120)
+    }
+    func testIgnoredZoneAndDuplicateAreRejected() {
+        let home = IgnoredZone(label: "집", latitude: 37.5445, longitude: 127.0560, radiusMeters: 150)
+        XCTAssertEqual(DwellPolicy.evaluate(sample(minutes: 30), ignoredZones: [home], existing: []), .reject(.ignoredZone))
+        // ~300 m north is outside the zone.
+        XCTAssertEqual(DwellPolicy.evaluate(sample(minutes: 30, lat: 37.5472), ignoredZones: [home], existing: []), .accept(radiusMeters: 50))
+        let earlier = DwellEvent(latitude: 37.5445, longitude: 127.0560, horizontalAccuracy: 40, arrivalDate: t0,
+                                 departureDate: t0.addingTimeInterval(1800), receivedAt: t0)
+        XCTAssertEqual(DwellPolicy.evaluate(sample(minutes: 30, start: t0.addingTimeInterval(60)), ignoredZones: [], existing: [earlier]), .reject(.duplicate))
+        XCTAssertEqual(DwellPolicy.evaluate(sample(minutes: 30, start: t0.addingTimeInterval(3 * 3600)), ignoredZones: [], existing: [earlier]), .accept(radiusMeters: 50))
+    }
+    func testNotificationWindowAndDailyCap() {
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let noon = calendar.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 12))!
+        let night = calendar.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 23))!
+        XCTAssertTrue(DwellPolicy.allowsNotification(now: noon, earlierToday: 2, calendar: calendar))
+        XCTAssertFalse(DwellPolicy.allowsNotification(now: noon, earlierToday: 3, calendar: calendar))
+        XCTAssertFalse(DwellPolicy.allowsNotification(now: night, earlierToday: 0, calendar: calendar))
+    }
+    func testStoreRecordsConfirmsAndIgnoresStays() throws {
+        let store = DiaryStore(container: try FoodLogData.container(inMemory: true))
+        XCTAssertNil(try store.recordDwell(sample(minutes: 5)))
+        let first = try XCTUnwrap(store.recordDwell(sample(minutes: 30)))
+        XCTAssertNil(try store.recordDwell(sample(minutes: 30)), "same stay twice is stored once")
+        let second = try XCTUnwrap(store.recordDwell(sample(minutes: 30, start: t0.addingTimeInterval(5 * 3600))))
+        try store.confirmDwell(first.id, visitID: UUID())
+        XCTAssertEqual(first.status, "confirmed")
+        try store.ignoreDwellLocation(second.id, label: "회사")
+        XCTAssertEqual(second.status, "dismissed")
+        XCTAssertEqual(try store.ignoredZones().first?.label, "회사")
+        XCTAssertNil(try store.recordDwell(sample(minutes: 30, start: t0.addingTimeInterval(24 * 3600))), "ignored zone blocks later stays")
+    }
+    func testV3StoreMigratesToV4() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("v3.store"), placeID = UUID()
+        try autoreleasepool {
+            let schema = Schema(versionedSchema: FoodLogSchemaV3.self)
+            let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)])
+            let context = ModelContext(container)
+            context.insert(Restaurant(id: placeID, name: "V3 가게", address: "", latitude: nil, longitude: nil))
+            let visit = Visit(id: UUID(), restaurantID: placeID, visitedAt: .distantPast, memo: "V3", source: "manual")
+            visit.menu = "냉면"
+            context.insert(visit)
+            try context.save()
+        }
+        let store = DiaryStore(container: try FoodLogData.container(url: url))
+        XCTAssertEqual(try store.visits().first?.menu, "냉면")
+        XCTAssertTrue(try store.dwellEvents().isEmpty)
+        XCTAssertNotNil(try store.recordDwell(sample(minutes: 30)))
     }
 }

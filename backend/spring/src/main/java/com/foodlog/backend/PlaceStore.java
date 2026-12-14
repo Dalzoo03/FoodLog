@@ -130,6 +130,29 @@ public class PlaceStore {
         return db.query(sql.toString(), (r, n) -> publicPlace(r, lat, lon), args.toArray());
     }
 
+    /**
+     * Open places whose Haversine distance is within {@code radiusMeters}, nearest first (auto-visit matching).
+     * The bounding box uses the V3 (latitude, longitude) partial index; the exact cut and order happen here.
+     */
+    public List<PublicPlace> nearby(Double lat, Double lon, Integer radiusMeters, Integer limit) {
+        if (lat == null || lon == null) throw new ApiException(400, "위도·경도를 함께 입력해 주세요.");
+        validateCoordinates(lat, lon);
+        int radius = radiusMeters == null ? 100 : radiusMeters;
+        int max = limit == null ? 10 : limit;
+        if (radius < 30 || radius > 500) throw new ApiException(400, "radiusMeters는 30~500 사이여야 합니다.");
+        if (max < 1 || max > 30) throw new ApiException(400, "limit은 1~30 사이여야 합니다.");
+        // 1° latitude >= 110.5 km; pad the box 10 % so no row inside the circle is cut by the box.
+        double dLat = radius * 1.1 / 110_500.0;
+        double dLon = dLat / Math.max(Math.cos(Math.toRadians(lat)), 0.01);
+        var rows = db.query("""
+                SELECT * FROM public_place WHERE business_status='OPEN' AND latitude IS NOT NULL AND longitude IS NOT NULL
+                AND latitude BETWEEN ? AND ? AND longitude BETWEEN ? AND ?
+                """, (r, n) -> publicPlace(r, lat, lon), lat - dLat, lat + dLat, lon - dLon, lon + dLon);
+        return rows.stream().filter(p -> p.distanceMeters() != null && p.distanceMeters() <= radius)
+                .sorted(java.util.Comparator.comparing(PublicPlace::distanceMeters).thenComparing(PublicPlace::name))
+                .limit(max).toList();
+    }
+
     static Integer distanceMeters(Double fromLat, Double fromLon, Double toLat, Double toLon) {
         if (fromLat == null || fromLon == null || toLat == null || toLon == null) return null;
         double p1 = Math.toRadians(fromLat), p2 = Math.toRadians(toLat);

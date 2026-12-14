@@ -25,6 +25,60 @@ enum CandidatePolicy {
     }
 }
 
+/// One finished stay as reported by CLVisit (or the DEBUG simulator).
+struct DwellSample: Equatable {
+    var latitude: Double
+    var longitude: Double
+    var horizontalAccuracy: Double
+    var arrivalDate: Date
+    var departureDate: Date
+}
+
+/// Pure rules for turning a CLVisit into a "식사하셨나요?" prompt (docs/decisions/0008).
+enum DwellPolicy {
+    static let minimumDuration: TimeInterval = 20 * 60
+    static let maximumDuration: TimeInterval = 4 * 3600
+    static let maximumAccuracy: Double = 150
+    /// Same stay reported twice (CLVisit may redeliver after relaunch).
+    static let duplicateWindow: TimeInterval = 10 * 60
+    static let duplicateDistance: Double = 100
+
+    enum Decision: Equatable { case accept(radiusMeters: Int), reject(Reason) }
+    enum Reason: Equatable { case incomplete, tooShort, tooLong, inaccurate, ignoredZone, duplicate }
+
+    static func searchRadius(accuracy: Double) -> Int { min(120, max(50, Int(accuracy.rounded()))) }
+
+    static func distanceMeters(_ lat1: Double, _ lon1: Double, _ lat2: Double, _ lon2: Double) -> Double {
+        let p1 = lat1 * .pi / 180, p2 = lat2 * .pi / 180
+        let dp = p2 - p1, dl = (lon2 - lon1) * .pi / 180
+        let a = sin(dp / 2) * sin(dp / 2) + cos(p1) * cos(p2) * sin(dl / 2) * sin(dl / 2)
+        return 2 * 6_371_008.8 * asin(min(1, sqrt(a)))
+    }
+
+    static func evaluate(_ sample: DwellSample, ignoredZones: [IgnoredZone], existing: [DwellEvent]) -> Decision {
+        guard sample.arrivalDate != .distantPast, sample.departureDate != .distantFuture,
+              sample.latitude.isFinite, sample.longitude.isFinite else { return .reject(.incomplete) }
+        let duration = sample.departureDate.timeIntervalSince(sample.arrivalDate)
+        guard duration >= minimumDuration else { return .reject(.tooShort) }
+        guard duration <= maximumDuration else { return .reject(.tooLong) }
+        guard sample.horizontalAccuracy > 0, sample.horizontalAccuracy <= maximumAccuracy else { return .reject(.inaccurate) }
+        if ignoredZones.contains(where: { distanceMeters($0.latitude, $0.longitude, sample.latitude, sample.longitude) <= $0.radiusMeters }) {
+            return .reject(.ignoredZone)
+        }
+        if existing.contains(where: {
+            abs($0.arrivalDate.timeIntervalSince(sample.arrivalDate)) < duplicateWindow
+                && distanceMeters($0.latitude, $0.longitude, sample.latitude, sample.longitude) < duplicateDistance
+        }) { return .reject(.duplicate) }
+        return .accept(radiusMeters: searchRadius(accuracy: sample.horizontalAccuracy))
+    }
+
+    /// Shares the region-alert budget: 08–22 h, at most 3 meal prompts per local day.
+    static func allowsNotification(now: Date, earlierToday: Int, calendar: Calendar) -> Bool {
+        let hour = calendar.component(.hour, from: now)
+        return hour >= 8 && hour < 22 && earlierToday < 3
+    }
+}
+
 enum DiaryError: LocalizedError {
     case invalid(String)
     var errorDescription: String? { if case .invalid(let message) = self { return message }; return nil }
