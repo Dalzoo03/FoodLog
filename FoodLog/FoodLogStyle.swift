@@ -2,14 +2,16 @@ import SwiftUI
 
 // Paired semantic colors keep the journal legible in both appearances.
 enum FoodLogStyle {
-    // Editorial Journal palette: cream paper, deep olive ink, dark olive dock, sage tags, white cards.
-    static let action = color(light: 0x263B25, dark: 0x3F5E36)
-    static let forest = color(light: 0x263B25, dark: 0xADD09F)
-    static let page = color(light: 0xFAF7F0, dark: 0x121411)
-    static let paper = color(light: 0xF4EFE3, dark: 0x1A1C19)
+    // Bright palette: off-white page, pure white cards with a soft shadow, fresh green primary, warm coral accent.
+    static let action = color(light: 0x2E7D4F, dark: 0x3E9A65)
+    static let forest = color(light: 0x2E7D4F, dark: 0x8FD3A8)
+    /// Warm coral for visit badges, the main "방문 기록" CTA and map highlights.
+    static let accent = color(light: 0xE86A33, dark: 0xF08A5D)
+    static let page = color(light: 0xF9F9F7, dark: 0x121411)
+    static let paper = color(light: 0xF1F3EF, dark: 0x1A1C19)
     static let card = color(light: 0xFFFFFF, dark: 0x1E211D)
     static let dock = color(light: 0x1F2E1E, dark: 0x1F2E1E)
-    static let sage = color(light: 0xE4EDE0, dark: 0x304E28)
+    static let sage = color(light: 0xE3F1E8, dark: 0x2C5A3E)
     static let border = forest.opacity(0.09)
     static let ink = color(light: 0x26241E, dark: 0xE3E3DD)
     static let ochre = color(light: 0x80500F, dark: 0xF1C488)
@@ -167,5 +169,6 @@ extension View {
         self.padding(padding).frame(maxWidth: .infinity, alignment: .leading)
             .background(FoodLogStyle.card, in: RoundedRectangle(cornerRadius: 20))
             .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(FoodLogStyle.border, lineWidth: 1) }
+            .shadow(color: .black.opacity(0.06), radius: 10, y: 3)
     }
 }

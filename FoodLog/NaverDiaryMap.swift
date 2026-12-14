@@ -247,9 +247,9 @@ final class PinMapView: UIView {
 @MainActor enum PinImageCache {
     struct Key: Hashable { let title: String?; let symbol: String?; let savedOnly: Bool; let selected: Bool; let dark: Bool }
     private static var cache: [Key: UIImage] = [:]
-    static let olive = UIColor(red: 0x26 / 255, green: 0x3B / 255, blue: 0x25 / 255, alpha: 1)   // #263B25
-    static let cream = UIColor(red: 0xFA / 255, green: 0xF7 / 255, blue: 0xF0 / 255, alpha: 1)   // #FAF7F0
-    static let sage = UIColor(red: 0.678, green: 0.816, blue: 0.624, alpha: 1)
+    static let olive = UIColor(red: 0x2E / 255, green: 0x7D / 255, blue: 0x4F / 255, alpha: 1)   // fresh green #2E7D4F
+    static let cream = UIColor.white                                                              // saved-only pin body
+    static let sage = UIColor(red: 0xE8 / 255, green: 0x6A / 255, blue: 0x33 / 255, alpha: 1)   // coral #E86A33 halo
 
     static func image(_ key: Key) -> UIImage {
         if let hit = cache[key] { return hit }
@@ -269,7 +269,7 @@ final class PinMapView: UIView {
             let cg = context.cgContext
             let circle = CGRect(x: margin + ring, y: margin + ring, width: body, height: body)
             if key.selected {
-                (key.dark ? sage : olive).withAlphaComponent(0.28).setFill()
+                sage.withAlphaComponent(0.35).setFill()
                 cg.fillEllipse(in: circle.insetBy(dx: -ring, dy: -ring))
             }
             cg.saveGState()
