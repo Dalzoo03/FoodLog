@@ -240,7 +240,7 @@ struct PlaceSearchView: View {
                             } label: {
                                 HStack(alignment: .center, spacing: 12) {
                                     VStack(alignment: .leading, spacing: 6) {
-                                        Text(place.name).font(.headline).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
+                                        Text(place.name).font(.headline).foregroundStyle(FoodLogStyle.ink)
                                         Label(place.address?.isEmpty == false ? place.address! : "주소 정보 없음", systemImage: "mappin.and.ellipse")
                                             .font(.subheadline).foregroundStyle(.secondary)
                                         HStack(spacing: 6) {
@@ -275,7 +275,7 @@ struct PlaceSearchView: View {
                             Button { selection = place } label: {
                                 HStack(alignment: .top, spacing: 12) {
                                     VStack(alignment: .leading, spacing: 6) {
-                                        Text(place.name).font(.headline).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
+                                        Text(place.name).font(.headline).foregroundStyle(FoodLogStyle.ink)
                                         if !place.address.isEmpty {
                                             Text(place.address).font(.subheadline).foregroundStyle(.secondary)
                                         }
@@ -378,7 +378,7 @@ struct PlaceSearchView: View {
                     List {
                         Section {
                             VStack(alignment: .leading, spacing: 10) {
-                                Text(place.name).font(.title2.bold()).foregroundStyle(FoodLogStyle.ink)
+                                Text(place.name).font(.title3.weight(.bold)).foregroundStyle(FoodLogStyle.ink)
                                 if !place.category.isEmpty {
                                     JournalBadge(title: place.category, systemImage: "tag")
                                 }

@@ -22,6 +22,8 @@ struct NaverDiaryMap: UIViewRepresentable {
     var userCoordinate: CLLocationCoordinate2D?
     var selectedPoint: CLLocationCoordinate2D?
     var onSelect: (UUID) -> Void = { _ in }
+    /// Tapped a cluster marker that merges several nearby places (ids in pin order).
+    var onSelectCluster: ([UUID]) -> Void = { _ in }
     var onTap: ((CLLocationCoordinate2D) -> Void)?
     var onUserMove: () -> Void = {}
     @Environment(\.colorScheme) private var appearance
@@ -29,6 +31,8 @@ struct NaverDiaryMap: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> PinMapView {
         let map = PinMapView(frame: .zero)
+        // Always Korean labels, even when the device language is English.
+        map.mapView.locale = "ko"
         context.coordinator.container = map
         map.mapView.touchDelegate = context.coordinator
         map.mapView.addCameraDelegate(delegate: context.coordinator)
@@ -51,35 +55,11 @@ struct NaverDiaryMap: UIViewRepresentable {
         if signature != context.coordinator.pinSignature {
             context.coordinator.pinSignature = signature
             map.pins.forEach { $0.button.removeFromSuperview() }; map.pins = []
-            for group in groups {
-                let isSelected = selectedRestaurantID.map { id in group.places.contains(where: { $0.id == id }) } ?? false
-                let isSavedOnly = group.places.count == 1 && group.primary.visitCount == 0
-                let button: UIButton
-                if group.places.count > 1 {
-                    button = pinButton(title: "\(group.places.count)", systemImage: nil, savedOnly: false, selected: isSelected)
-                } else {
-                    button = pinButton(title: nil, systemImage: isSavedOnly ? "bookmark.fill" : "fork.knife", savedOnly: isSavedOnly, selected: isSelected)
-                }
-                let simulated = group.places.contains(where: \.includesSimulation)
-                button.accessibilityIdentifier = "지도 핀 \(group.primary.restaurant.name)"
-                button.accessibilityLabel = group.places.map { "\($0.restaurant.name), " + ($0.visitCount == 0 ? "저장한 가게, 방문 기록 없음" : "방문 \($0.visitCount)회") }.joined(separator: ", ") + (simulated ? ", 모의 기록 포함" : "")
-                if simulated {
-                    let badge = UILabel(frame: CGRect(x: -4, y: -21, width: 56, height: 22))
-                    badge.text = "모의"; badge.textAlignment = .center; badge.font = .systemFont(ofSize: 12, weight: .semibold)
-                    badge.backgroundColor = .systemOrange; badge.textColor = .black; badge.layer.cornerRadius = 8; badge.clipsToBounds = true
-                    button.addSubview(badge)
-                }
-                if group.places.count > 1 {
-                    button.menu = UIMenu(children: group.places.map { place in
-                        UIAction(title: place.restaurant.name + (place.restaurant.address.isEmpty ? "" : " · " + place.restaurant.address)) { _ in
-                            context.coordinator.parent.onSelect(place.id)
-                        }
-                    }); button.showsMenuAsPrimaryAction = true
-                } else {
-                    button.addAction(UIAction { _ in context.coordinator.parent.onSelect(group.primary.id) }, for: .touchUpInside)
-                }
-                map.addPin(button, coordinate: group.coordinate)
+            map.placeGroups = groups
+            map.makeClusterButton = { [weak coordinator = context.coordinator] members in
+                coordinator?.parent.clusterButton(members, coordinator: coordinator) ?? UIButton()
             }
+            map.resetClusters()
             if let selectedPoint {
                 map.addPin(pinButton(title: nil, systemImage: "checkmark", savedOnly: false, selected: true), coordinate: selectedPoint)
             }
@@ -103,12 +83,41 @@ struct NaverDiaryMap: UIViewRepresentable {
         map.positionPins()
         map.refreshAccessibilityStatus()
     }
+    /// One marker for a set of screen-overlapping pin groups: a teardrop for one place, a count bubble otherwise.
+    fileprivate func clusterButton(_ members: [MapPinGroup], coordinator currentCoordinator: Coordinator?) -> UIButton {
+        let places = members.flatMap(\.places)
+        let primary = places[0]
+        let isSelected = selectedRestaurantID.map { id in places.contains(where: { $0.id == id }) } ?? false
+        let isSavedOnly = places.count == 1 && primary.visitCount == 0
+        let button = places.count > 1
+            ? pinButton(title: "\(places.count)", systemImage: nil, savedOnly: false, selected: isSelected)
+            : pinButton(title: nil, systemImage: isSavedOnly ? "bookmark.fill" : "fork.knife", savedOnly: isSavedOnly, selected: isSelected)
+        let simulated = places.contains(where: \.includesSimulation)
+        button.accessibilityIdentifier = "지도 핀 \(primary.restaurant.name)"
+        button.accessibilityLabel = (places.count > 1 ? "가게 \(places.count)곳 묶음: " : "")
+            + places.map { "\($0.restaurant.name), " + ($0.visitCount == 0 ? "저장한 가게, 방문 기록 없음" : "방문 \($0.visitCount)회") }.joined(separator: ", ")
+            + (simulated ? ", 모의 기록 포함" : "")
+        if simulated {
+            let badge = UILabel(frame: CGRect(x: (button.bounds.width - 40) / 2, y: -16, width: 40, height: 18))
+            badge.text = "모의"; badge.textAlignment = .center; badge.font = .systemFont(ofSize: 11, weight: .semibold)
+            badge.backgroundColor = .systemOrange; badge.textColor = .black; badge.layer.cornerRadius = 7; badge.clipsToBounds = true
+            button.addSubview(badge)
+        }
+        if places.count > 1 {
+            let ids = places.map(\.id)
+            button.addAction(UIAction { [weak coordinator = currentCoordinator] _ in coordinator?.parent.onSelectCluster(ids) }, for: .touchUpInside)
+        } else {
+            button.addAction(UIAction { [weak coordinator = currentCoordinator] _ in coordinator?.parent.onSelect(primary.id) }, for: .touchUpInside)
+        }
+        return button
+    }
     private func pinButton(title: String?, systemImage: String?, savedOnly: Bool, selected: Bool) -> UIButton {
         let image = PinImageCache.image(PinImageCache.Key(title: title, symbol: systemImage, savedOnly: savedOnly,
                                                           selected: selected, dark: appearance == .dark))
         let button = UIButton(frame: CGRect(origin: .zero, size: image.size))
         button.setImage(image, for: .normal)
         button.adjustsImageWhenHighlighted = false
+        if title == nil { button.accessibilityHint = PinImageCache.tipHint }
         return button
     }
     final class Coordinator: NSObject, NMFMapViewCameraDelegate, NMFMapViewTouchDelegate, NMFMapViewRenderDelegate {
@@ -167,6 +176,11 @@ final class PinMapView: UIView {
     let mapView = NMFMapView(frame: .zero)
     private let pinOverlay = PinOverlayView(frame: .zero)
     var pins: [(button: UIButton, coordinate: CLLocationCoordinate2D)] = []
+    /// Restaurant pin groups, re-clustered in screen space whenever the camera moves.
+    var placeGroups: [MapPinGroup] = []
+    var makeClusterButton: ([MapPinGroup]) -> UIButton = { _ in UIButton() }
+    private var clusters: [[Int]] = []
+    private var clusterPins: [(button: UIButton, coordinate: CLLocationCoordinate2D)] = []
     var hasUserCoordinate = false
     var renderReady = false
     var bottomContentInset: CGFloat = 0
@@ -237,12 +251,34 @@ final class PinMapView: UIView {
         }
     }
 
+    func resetClusters() {
+        clusterPins.forEach { $0.button.removeFromSuperview() }
+        clusterPins = []; clusters = []
+    }
+    private func refreshClusters() {
+        let points = placeGroups.map { mapView.projection.point(from: NMGLatLng(lat: $0.coordinate.latitude, lng: $0.coordinate.longitude)) }
+        let next = PinClusterer.cluster(points)
+        guard next != clusters || clusterPins.isEmpty != placeGroups.isEmpty else { return }
+        resetClusters()
+        clusters = next
+        for members in next {
+            let groups = members.map { placeGroups[$0] }
+            let button = makeClusterButton(groups)
+            clusterPins.append((button, groups[0].coordinate))
+            // Restaurant pins sit below the selection marker and user dot.
+            pinOverlay.insertSubview(button, at: 0)
+        }
+    }
+
     func positionPins() {
-        for pin in pins {
+        refreshClusters()
+        for pin in clusterPins + pins {
             let point = mapView.projection.point(from: NMGLatLng(lat: pin.coordinate.latitude, lng: pin.coordinate.longitude))
             pin.button.isHidden = !point.x.isFinite || !point.y.isFinite || !bounds.insetBy(dx: -30, dy: -30).contains(point)
             if !pin.button.isHidden {
-                pin.button.center = point
+                // Teardrop pins carry their tip at the bottom edge; bubbles and dots are centered.
+                let tipped = pin.button.accessibilityHint == PinImageCache.tipHint
+                pin.button.center = tipped ? CGPoint(x: point.x, y: point.y - pin.button.bounds.height / 2 + PinImageCache.margin) : point
                 // Keep NAVER attribution visible and tappable even when a pin is dragged over it.
                 pin.button.isHidden = pin.button.frame.intersects(CGRect(x: 0, y: max(0, bounds.height - 38), width: 140, height: 38))
             }
@@ -266,39 +302,58 @@ final class PinMapView: UIView {
     }
     static var count: Int { cache.count }
 
+    static let margin: CGFloat = 6                         // room for the drop shadow
+    static let tipHint = "가게 위치 핀"
+
     private static func render(_ key: Key) -> UIImage {
-        let body: CGFloat = key.selected ? 50 : 42           // selected pins grow ~20 %
-        let ring: CGFloat = key.selected ? 5 : 0              // emphasis halo
-        let margin: CGFloat = 6                               // room for the drop shadow
-        let side = body + ring * 2 + margin * 2
-        let ink = key.savedOnly ? olive : .white
-        return UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { context in
+        key.title == nil ? renderDrop(key) : renderBubble(key)
+    }
+    /// Slim teardrop: round head, pointed tail at the bottom centre.
+    private static func renderDrop(_ key: Key) -> UIImage {
+        let head: CGFloat = key.selected ? 40 : 32
+        let tail: CGFloat = key.selected ? 12 : 10
+        let size = CGSize(width: head + margin * 2, height: head + tail + margin * 2)
+        let fill = key.selected ? sage : (key.savedOnly ? cream : olive)
+        let stroke = key.savedOnly && !key.selected ? olive : UIColor.white
+        let ink = key.savedOnly && !key.selected ? olive : UIColor.white
+        return UIGraphicsImageRenderer(size: size).image { context in
             let cg = context.cgContext
-            let circle = CGRect(x: margin + ring, y: margin + ring, width: body, height: body)
-            if key.selected {
-                sage.withAlphaComponent(0.35).setFill()
-                cg.fillEllipse(in: circle.insetBy(dx: -ring, dy: -ring))
-            }
+            let r = head / 2, cx = size.width / 2, cy = margin + r
+            let tip = CGPoint(x: cx, y: margin + head + tail)
+            let path = UIBezierPath()
+            // Tangent lines from the tip to the head circle make a smooth drop outline.
+            let d = tip.y - cy, a = asin(min(1, r / d))
+            path.addArc(withCenter: CGPoint(x: cx, y: cy), radius: r, startAngle: .pi / 2 + a, endAngle: .pi / 2 - a + 2 * .pi, clockwise: true)
+            path.addLine(to: tip); path.close()
             cg.saveGState()
             cg.setShadow(offset: CGSize(width: 0, height: 2), blur: key.selected ? 7 : 4,
-                         color: UIColor.black.withAlphaComponent(key.selected ? 0.32 : 0.2).cgColor)
-            (key.savedOnly ? cream : olive).setFill()
-            cg.fillEllipse(in: circle)
+                         color: UIColor.black.withAlphaComponent(key.selected ? 0.3 : 0.2).cgColor)
+            fill.setFill(); path.fill()
             cg.restoreGState()
-            let border: CGFloat = key.savedOnly ? 2 : 2.5
-            (key.savedOnly ? olive : .white).setStroke()
-            cg.setLineWidth(border)
-            cg.strokeEllipse(in: circle.insetBy(dx: border / 2, dy: border / 2))
-            if let title = key.title {
-                let attributes: [NSAttributedString.Key: Any] = [
-                    .font: UIFont.systemFont(ofSize: key.selected ? 19 : 16, weight: .bold), .foregroundColor: ink]
-                let size = (title as NSString).size(withAttributes: attributes)
-                (title as NSString).draw(at: CGPoint(x: circle.midX - size.width / 2, y: circle.midY - size.height / 2), withAttributes: attributes)
-            } else if let symbol = key.symbol,
-                      let glyph = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: key.selected ? 19 : 16, weight: .semibold))?
-                        .withTintColor(ink, renderingMode: .alwaysOriginal) {
-                glyph.draw(at: CGPoint(x: circle.midX - glyph.size.width / 2, y: circle.midY - glyph.size.height / 2))
+            stroke.setStroke(); path.lineWidth = key.savedOnly && !key.selected ? 2 : 2.5; path.stroke()
+            if let symbol = key.symbol,
+               let glyph = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: key.selected ? 16 : 13, weight: .semibold))?
+                .withTintColor(ink, renderingMode: .alwaysOriginal) {
+                glyph.draw(at: CGPoint(x: cx - glyph.size.width / 2, y: cy - glyph.size.height / 2))
             }
+        }
+    }
+    /// Cluster bubble: green circle with a white ring and the place count; coral when it holds the selection.
+    private static func renderBubble(_ key: Key) -> UIImage {
+        let body: CGFloat = key.selected ? 44 : 38
+        let side = body + margin * 2
+        return UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { context in
+            let cg = context.cgContext
+            let circle = CGRect(x: margin, y: margin, width: body, height: body)
+            cg.saveGState()
+            cg.setShadow(offset: CGSize(width: 0, height: 2), blur: 5, color: UIColor.black.withAlphaComponent(0.25).cgColor)
+            (key.selected ? sage : olive).setFill(); cg.fillEllipse(in: circle)
+            cg.restoreGState()
+            UIColor.white.setStroke(); cg.setLineWidth(3); cg.strokeEllipse(in: circle.insetBy(dx: 1.5, dy: 1.5))
+            let title = key.title ?? ""
+            let attributes: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 16, weight: .bold), .foregroundColor: UIColor.white]
+            let size = (title as NSString).size(withAttributes: attributes)
+            (title as NSString).draw(at: CGPoint(x: circle.midX - size.width / 2, y: circle.midY - size.height / 2), withAttributes: attributes)
         }
     }
 }
