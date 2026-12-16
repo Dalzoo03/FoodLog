@@ -52,7 +52,7 @@ struct JournalEmptyView: View {
                 .frame(width: 72, height: 72)
                 .background(FoodLogStyle.accent.opacity(0.12), in: Circle())
                 .accessibilityHidden(true)
-            Text(title).font(.title3.weight(.semibold)).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
+            Text(title).font(.title3.weight(.semibold)).foregroundStyle(FoodLogStyle.ink)
             Text(message).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .editorialCard(padding: 24)
@@ -66,7 +66,7 @@ struct JournalSectionHeading: View {
     var body: some View {
         let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
         layout {
-            Text(title).font(.headline).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
+            Text(title).font(.headline).foregroundStyle(FoodLogStyle.ink)
             if !textSize.isAccessibilitySize { Spacer() }
             Text(detail).font(.caption).foregroundStyle(.secondary)
         }.padding(.top, 8)
@@ -143,7 +143,7 @@ struct EditorialSectionTitle: View {
     var accessibilityTitle: String? = nil
     var body: some View {
         Text(title)
-            .font(.title3.weight(.semibold)).fontDesign(.serif)
+            .font(.title3.weight(.semibold))
             .foregroundStyle(FoodLogStyle.ink)
             .padding(.top, 10)
             .accessibilityLabel(accessibilityTitle ?? title)

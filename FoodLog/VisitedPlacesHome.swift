@@ -36,6 +36,9 @@ private struct VisitedPlacesContent: View {
     @State private var camera: DiaryMapCamera = .automatic
     @State private var location = ForegroundMapLocation()
     @State private var selectedID: UUID?
+    /// Places behind a tapped cluster marker; picking one hands off to the place sheet.
+    @State private var clusterIDs: ClusterSelection?
+    @State private var pendingSelection: UUID?
     /// Search-first add flow: search → (public pick | 직접 등록) → VisitEditor. One sheet at a time;
     /// the next step is queued and presented when the current sheet finishes dismissing.
     @State private var route: HomeAddRoute?
@@ -163,6 +166,16 @@ private struct VisitedPlacesContent: View {
                     VisitEditor(restaurantID: id)
                 }
             }
+            .sheet(item: $clusterIDs, onDismiss: {
+                if let next = pendingSelection { pendingSelection = nil; selectedID = next }
+            }) { selection in
+                ClusterPlacesSheet(places: selection.ids.compactMap { id in places.first { $0.id == id } }) { id in
+                    pendingSelection = id; clusterIDs = nil
+                }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .presentationBackground(FoodLogStyle.page)
+            }
             .sheet(item: selectedPlace) { place in
                 RestaurantMapSheet(restaurant: place.restaurant)
                     .presentationDetents([.medium, .large])
@@ -214,34 +227,35 @@ private struct VisitedPlacesContent: View {
     }
 
     private var measuredHeader: some View {
-        floatingHeader.padding(16).background {
+        floatingHeader.padding(.horizontal, 12).padding(.top, 2).padding(.bottom, 8).background {
             GeometryReader { proxy in Color.clear.preference(key: MapHeaderHeight.self, value: proxy.size.height) }
         }
     }
 
     private var floatingHeader: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 6) {
             headerLayout {
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     Image(systemName: "fork.knife.circle.fill")
-                        .font(.title2).foregroundStyle(FoodLogStyle.forest).accessibilityHidden(true)
-                    Text("FoodLog").font(.title3.weight(.semibold)).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
-                }
+                        .font(.title3).foregroundStyle(FoodLogStyle.forest).accessibilityHidden(true)
+                    Text("FoodLog").font(.headline).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
+                }.fixedSize().layoutPriority(1)
                 if !textSize.isAccessibilitySize { Spacer(minLength: 8) }
                 Picker("보기 방식", selection: $mode) {
                     Text("지도").tag(HomeMode.map)
                     Text("리스트").tag(HomeMode.list)
-                }.pickerStyle(.segmented).frame(maxWidth: 180)
+                }.pickerStyle(.segmented).frame(maxWidth: 150)
                     .accessibilityIdentifier("지도 리스트 전환")
                 Button { route = .search } label: {
                     Image(systemName: "plus")
                         .font(.body.weight(.semibold))
                         .foregroundStyle(FoodLogStyle.forest)
-                        .frame(width: 44, height: 44)
+                        .frame(width: 36, height: 36)
                         .background(FoodLogStyle.sage.opacity(0.65), in: Circle())
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
                 }.accessibilityLabel("가게 검색·등록")
             }
-            .padding(10)
+            .padding(.leading, 14).padding(.trailing, 4).padding(.vertical, 2)
             .floatingSurface(cornerRadius: 28)
             headerLayout {
                 Text("내 가게 \(places.count)곳 · 방문 \(places.filter { $0.visitCount > 0 }.count)곳")
@@ -252,7 +266,7 @@ private struct VisitedPlacesContent: View {
                         JournalBadge(title: "확인 대기 \(pendingCount)", systemImage: "tray.full", pending: true)
                     }.accessibilityIdentifier("대기 후보 보기")
                 }
-            }.padding(.horizontal, 12).padding(.vertical, 6)
+            }.padding(.horizontal, 12).padding(.vertical, 4)
                 .floatingSurface(cornerRadius: 16, outlined: false, fallbackOpacity: 0.96)
         }
         .glassGroup(spacing: 10)
@@ -262,7 +276,7 @@ private struct VisitedPlacesContent: View {
         NaverDiaryMap(camera: $camera, groups: pinGroups, selectedRestaurantID: selectedID, topContentInset: topInset,
                       bottomContentInset: bottomInset,
                       userCoordinate: location.authorized ? location.coordinate : nil,
-                      onSelect: { selectedID = $0 }, onUserMove: { location.cancel() })
+                      onSelect: { selectedID = $0 }, onSelectCluster: { clusterIDs = ClusterSelection(ids: $0) }, onUserMove: { location.cancel() })
     }
 
     private var mapControls: some View {
@@ -453,7 +467,7 @@ private struct VisitedPlacesContent: View {
                 .overlay(alignment: .bottomLeading) {
                     if let latest = place.latestVisit {
                         Text(latest.formatted(.dateTime.month(.abbreviated).day()))
-                            .font(.caption.weight(.bold)).fontDesign(.serif)
+                            .font(.caption.weight(.bold))
                             .foregroundStyle(FoodLogStyle.forest)
                             .padding(.horizontal, 10).padding(.vertical, 5)
                             .background(FoodLogStyle.card, in: RoundedRectangle(cornerRadius: 8))
@@ -463,12 +477,12 @@ private struct VisitedPlacesContent: View {
                 }
             VStack(alignment: .leading, spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(place.restaurant.name).font(.title2.weight(.semibold)).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
+                    Text(place.restaurant.name).font(.title3.weight(.bold)).foregroundStyle(FoodLogStyle.ink)
                     if !place.restaurant.address.isEmpty { Text(place.restaurant.address).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                 }
                 if let latest = place.latestVisit { VisitDetailChips(companions: latest.companions, menu: latest.menu) }
                 if let latest = place.latestVisit, !latest.memo.isEmpty {
-                    Text(latest.memo).font(.subheadline).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink.opacity(0.85))
+                    Text(latest.memo).font(.subheadline).foregroundStyle(FoodLogStyle.ink.opacity(0.85))
                         .lineSpacing(3).lineLimit(3)
                 }
                 statusBadges(place)
@@ -485,7 +499,7 @@ private struct VisitedPlacesContent: View {
     private func compactCard(_ place: MapPlace) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             headerLayout {
-                Text(place.restaurant.name).font(.title3.weight(.semibold)).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
+                Text(place.restaurant.name).font(.title3.weight(.semibold)).foregroundStyle(FoodLogStyle.ink)
                 if !textSize.isAccessibilitySize { Spacer() }
                 Text(visitCountText(place)).font(.caption.weight(.semibold)).foregroundStyle(FoodLogStyle.accent)
             }
@@ -520,6 +534,56 @@ private struct RestaurantMapSheet: View {
                         Button("닫기") { dismiss() }.accessibilityIdentifier("가게 상세 닫기")
                     }
                 }
+        }
+    }
+}
+
+struct ClusterSelection: Identifiable {
+    let ids: [UUID]
+    var id: String { ids.map(\.uuidString).joined(separator: ",") }
+}
+
+/// Places merged under one map marker: name, address, visit count and a representative food photo.
+private struct ClusterPlacesSheet: View {
+    let places: [MapPlace]
+    let onPick: (UUID) -> Void
+    @Environment(DiaryStore.self) private var store
+    @State private var thumbnails: [UUID: VisitPhotoSummary] = [:]
+    var body: some View {
+        NavigationStack {
+            BrandPage {
+                ForEach(places) { place in
+                    Button { onPick(place.id) } label: {
+                        HStack(spacing: 14) {
+                            PlaceThumbnail(summary: thumbnails[place.id], visited: place.visitCount > 0)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(place.restaurant.name).font(.headline).foregroundStyle(FoodLogStyle.ink)
+                                if !place.restaurant.address.isEmpty {
+                                    Text(place.restaurant.address).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                                }
+                                Text(place.visitCount == 0 ? "저장한 가게" : "\(place.visitCount)회 방문")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(place.visitCount == 0 ? Color.secondary : FoodLogStyle.accent)
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                        }.editorialCard(padding: 14)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("묶음 가게 \(place.restaurant.name)")
+                }
+            }
+            .navigationTitle("이 근처 가게 \(places.count)곳").navigationBarTitleDisplayMode(.inline)
+        }
+        .task {
+            var loaded: [UUID: VisitPhotoSummary] = [:]
+            let byRestaurant = Dictionary(grouping: (try? store.visits()) ?? [], by: \.restaurantID)
+            for place in places {
+                guard let pick = RepresentativePhoto.pick(visits: byRestaurant[place.id] ?? [], photos: { (try? store.photos(for: $0)) ?? [] }),
+                      let image = await VisitPhotoDecoder.image(id: pick.photo.id, data: pick.photo.data, maxPixel: 240) else { continue }
+                loaded[place.id] = VisitPhotoSummary(image: image, count: pick.count)
+            }
+            thumbnails = loaded
         }
     }
 }

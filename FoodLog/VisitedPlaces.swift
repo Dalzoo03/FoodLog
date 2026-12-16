@@ -128,3 +128,26 @@ enum RepresentativePhoto {
         return nil
     }
 }
+
+/// Screen-space pin clustering: pins whose on-screen points lie within `radius` points of a cluster's
+/// first pin join that cluster. Input order is preserved, so the first pin stays the cluster's primary.
+/// Non-finite points (off-projection) are each left alone in their own cluster.
+enum PinClusterer {
+    static let defaultRadius: CGFloat = 40
+
+    static func cluster(_ points: [CGPoint], radius: CGFloat = defaultRadius) -> [[Int]] {
+        var clusters: [[Int]] = []
+        var anchors: [CGPoint] = []
+        for (index, point) in points.enumerated() {
+            guard point.x.isFinite, point.y.isFinite else { clusters.append([index]); anchors.append(point); continue }
+            if let hit = anchors.firstIndex(where: { anchor in
+                anchor.x.isFinite && anchor.y.isFinite && hypot(anchor.x - point.x, anchor.y - point.y) <= radius
+            }) {
+                clusters[hit].append(index)
+            } else {
+                clusters.append([index]); anchors.append(point)
+            }
+        }
+        return clusters
+    }
+}

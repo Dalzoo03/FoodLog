@@ -256,10 +256,7 @@ struct VisitEditor: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("한 끼의 기억을 남겨요").font(.title2.weight(.semibold)).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
-                        Text("가게와 날짜는 필수, 나머지는 천천히 채워도 좋아요.").font(.subheadline).foregroundStyle(.secondary)
-                    }
+                    Text("가게와 날짜는 필수, 나머지는 선택이에요.").font(.subheadline).foregroundStyle(.secondary)
                     if let candidate {
                         VStack(alignment: .leading, spacing: 8) {
                             Text(candidate.isSimulated ? "모의 감지로 만든 기록임을 표시해 저장해요." : "가게와 실제 방문일을 확인한 뒤 저장해 주세요. 다른 가게로 바꿀 수도 있어요.")
@@ -270,7 +267,7 @@ struct VisitEditor: View {
 
                     // Photo strip first: attached thumbnails followed by a dashed "+ 사진 추가" card.
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("음식 사진 \(photos.count) / 4장").font(.headline).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
+                        Text("음식 사진 \(photos.count) / 4장").font(.headline).foregroundStyle(FoodLogStyle.ink)
                         VisitPhotoStrip(photos: photos, onRemove: { id in photos.removeAll { $0.id == id } }, onCrop: { id, data in
                             if let index = photos.firstIndex(where: { $0.id == id }) { photos[index] = VisitPhotoDraft(id: UUID(), data: data) }
                         }, trailing: AnyView(
@@ -294,13 +291,13 @@ struct VisitEditor: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
 
-                    Text("어디에서 먹었나요?").font(.headline).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
+                    Text("어디에서 먹었나요?").font(.headline).foregroundStyle(FoodLogStyle.ink)
                     Button { pickingRestaurant = true } label: {
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("가게").font(.caption).foregroundStyle(.secondary)
                                 if let selectedRestaurant {
-                                    Text(selectedRestaurant.name).font(.body.weight(.medium)).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
+                                    Text(selectedRestaurant.name).font(.body.weight(.medium)).foregroundStyle(FoodLogStyle.ink)
                                     if !selectedRestaurant.address.isEmpty {
                                         Text(selectedRestaurant.address).font(.caption).foregroundStyle(.secondary)
                                     }
@@ -331,7 +328,7 @@ struct VisitEditor: View {
                     VisitDetailField(title: "누구랑", systemImage: "person.2", placeholder: "예: 엄마, 회사 동료", text: $companions)
                     VisitDetailField(title: "먹은 메뉴", systemImage: "fork.knife", placeholder: "예: 평양냉면, 수육", text: $menu)
 
-                    Text("남기고 싶은 기억 (선택)").font(.headline).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
+                    Text("남기고 싶은 기억 (선택)").font(.headline).foregroundStyle(FoodLogStyle.ink)
                     VStack(alignment: .trailing, spacing: 6) {
                         TextEditor(text: $memo).frame(minHeight: 140).scrollContentBackground(.hidden)
                             .accessibilityLabel("메모").accessibilityIdentifier("메모")

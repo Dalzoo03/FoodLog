@@ -53,10 +53,6 @@ struct DetectionView: View {
         NavigationStack {
             BrandPage {
                 VStack(alignment: .leading, spacing: 12) {
-                    Image(systemName: "location.circle.fill").font(.system(size: 40)).foregroundStyle(.white, FoodLogStyle.accent)
-                        .accessibilityHidden(true)
-                    Text("기억을 돕는\n작은 알림")
-                        .font(.largeTitle.weight(.bold)).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
                     Text("선택한 가게 근처에서 방문 후보를 준비해요. 위치만으로 식사 여부를 확정하지 않아요.")
                         .font(.subheadline).foregroundStyle(FoodLogStyle.ink)
                     Text("개발 초기 버전 · 가게 1곳 · 반경 최대 150m").font(.caption).foregroundStyle(.secondary)
@@ -175,7 +171,7 @@ struct DwellReviewView: View {
                 if let event {
                     BrandPage {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("방금 머문 곳").font(.largeTitle.weight(.bold)).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
+                            Text("방금 머문 곳").font(.title3.weight(.bold)).foregroundStyle(FoodLogStyle.ink)
                             Label("\(event.arrivalDate.formatted(date: .abbreviated, time: .shortened)) ~ \(event.departureDate.formatted(date: .omitted, time: .shortened))",
                                   systemImage: "clock").font(.subheadline.weight(.medium)).foregroundStyle(FoodLogStyle.accent)
                             Text("\(Int(event.departureDate.timeIntervalSince(event.arrivalDate) / 60))분 머물렀어요. 맞는 가게를 고르면 바로 기록할 수 있어요.")
@@ -285,7 +281,7 @@ struct DwellPendingSection: View {
                     VStack(alignment: .leading, spacing: 10) {
                         JournalBadge(title: "20분 이상 머문 곳", systemImage: "figure.stand", pending: true)
                         HStack {
-                            Text("식사하셨나요?").font(.title3.weight(.semibold)).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
+                            Text("식사하셨나요?").font(.title3.weight(.semibold)).foregroundStyle(FoodLogStyle.ink)
                             Spacer()
                             Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
                         }

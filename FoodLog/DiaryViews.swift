@@ -73,6 +73,8 @@ struct RestaurantListView: View {
     @State private var adding = false
     @State private var query = ""
     @State private var sortOrder = SortOrder.name
+    @State private var thumbnails: [UUID: VisitPhotoSummary] = [:]
+    @Environment(DiaryStore.self) private var store
 
     private enum SortOrder: String, CaseIterable {
         case name = "이름순"
@@ -120,9 +122,6 @@ struct RestaurantListView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
-                    Text("다시 찾고 싶은 곳들")
-                        .font(.system(.title, design: .rounded, weight: .bold)).foregroundStyle(FoodLogStyle.ink)
-                    Text("한 번의 방문이 나만의 가게 목록으로.").font(.subheadline).foregroundStyle(.secondary)
                     if !places.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
                             JournalSearchField(placeholder: "가게 이름·주소 검색", text: $query, identifier: "가게 목록 검색")
@@ -155,14 +154,11 @@ struct RestaurantListView: View {
                             NavigationLink { RestaurantDetailView(place: place) } label: {
                                 HStack(alignment: .top, spacing: 14) {
                                     if !textSize.isAccessibilitySize {
-                                        Image(systemName: count > 0 ? "fork.knife" : "bookmark")
-                                            .font(.title3.weight(.medium)).foregroundStyle(FoodLogStyle.forest)
-                                            .frame(width: 48, height: 52).background(FoodLogStyle.sage, in: RoundedRectangle(cornerRadius: 14))
-                                            .accessibilityHidden(true)
+                                        PlaceThumbnail(summary: thumbnails[place.id], visited: count > 0)
                                     }
                                     VStack(alignment: .leading, spacing: 8) {
                                         rowHeaderLayout {
-                                            Text(place.name).font(.title3.weight(.semibold)).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
+                                            Text(place.name).font(.title3.weight(.semibold)).foregroundStyle(FoodLogStyle.ink)
                                             if !textSize.isAccessibilitySize { Spacer() }
                                             Text(count == 0 ? "방문 전" : "\(count)회 방문")
                                                 .font(.caption.weight(.medium))
@@ -185,6 +181,17 @@ struct RestaurantListView: View {
             }
             .background(FoodLogStyle.page)
             .navigationTitle("나의 가게").navigationBarTitleDisplayMode(.inline)
+            .task(id: visits.map { "\($0.id):\($0.updatedAt.timeIntervalSince1970)" }) {
+                var loaded: [UUID: VisitPhotoSummary] = [:]
+                let byRestaurant = Dictionary(grouping: visits, by: \.restaurantID)
+                for (id, items) in byRestaurant {
+                    guard let pick = RepresentativePhoto.pick(visits: items, photos: { (try? store.photos(for: $0)) ?? [] }),
+                          let image = await VisitPhotoDecoder.image(id: pick.photo.id, data: pick.photo.data, maxPixel: 200) else { continue }
+                    if Task.isCancelled { return }
+                    loaded[id] = VisitPhotoSummary(image: image, count: pick.count)
+                }
+                thumbnails = loaded
+            }
             .toolbar { Button("가게 추가", systemImage: "plus") { adding = true } }
             .sheet(isPresented: $adding) { RestaurantEditor() }
         }
@@ -231,7 +238,7 @@ struct RestaurantDetailView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 20))
                         .shadow(color: .black.opacity(0.08), radius: 10, y: 3)
                 }
-                Text(place.name).font(.largeTitle.weight(.bold)).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
+                Text(place.name).font(.title3.weight(.bold)).foregroundStyle(FoodLogStyle.ink)
                 if !place.address.isEmpty {
                     Label(place.address, systemImage: "mappin").font(.subheadline).foregroundStyle(.secondary)
                 }
@@ -292,7 +299,7 @@ struct RestaurantDetailView: View {
             }
             Button("가게 삭제", role: .destructive) { deleting = true }.buttonStyle(BrandButtonStyle(kind: .destructive))
         }
-        .navigationTitle("가게 이야기").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("가게 정보").navigationBarTitleDisplayMode(.inline)
         .toolbar { Button("가게 수정") { editing = true } }
         .task(id: refreshKey) {
             var summaries: [UUID: VisitPhotoSummary] = [:]
@@ -341,7 +348,7 @@ struct VisitDetailView: View {
             VStack(alignment: .leading, spacing: 12) {
                 JournalBadge(title: "나의 식사 기록", systemImage: "book.closed")
                 Text(places.first(where: { $0.id == visit.restaurantID })?.name ?? "삭제된 가게")
-                    .font(.largeTitle.weight(.bold)).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
+                    .font(.title3.weight(.bold)).foregroundStyle(FoodLogStyle.ink)
                 Label(visit.formatted(.dateTime.year().month(.wide).day().hour().minute()), systemImage: "calendar").font(.subheadline).foregroundStyle(.secondary)
                 if visit.source == "simulation" { JournalBadge(title: "모의 감지로 만든 테스트 기록", systemImage: "testtube.2", pending: true) }
                 else if visit.source == "geofence" { Text("방문 후보를 직접 확인한 기록").font(.caption).foregroundStyle(.secondary) }
@@ -360,7 +367,7 @@ struct VisitDetailView: View {
             }
             if !visit.memo.isEmpty {
                 BrandCard(title: "이날의 메모") {
-                    Text(visit.memo).font(.body).fontDesign(.serif).lineSpacing(6).foregroundStyle(FoodLogStyle.ink).textSelection(.enabled)
+                    Text(visit.memo).font(.body).lineSpacing(6).foregroundStyle(FoodLogStyle.ink).textSelection(.enabled)
                 }
             }
             Button("방문 기록 삭제", role: .destructive) { deleting = true }.buttonStyle(BrandButtonStyle(kind: .destructive))
@@ -384,8 +391,7 @@ struct CandidateListView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
-                    Text("빠뜨린 한 끼가 있나요?").font(.system(.title, design: .rounded, weight: .bold)).foregroundStyle(FoodLogStyle.ink)
-                    Text("근처에서 감지된 가게를 모았어요.\n직접 확인한 방문만 기록에 담겨요.").font(.subheadline).foregroundStyle(.secondary)
+                    Text("근처에서 감지된 가게예요. 직접 확인한 방문만 기록돼요.").font(.subheadline).foregroundStyle(.secondary)
                     DwellPendingSection()
                     JournalSectionHeading(title: "방문 후보", detail: "\(candidates.count)개 확인 대기")
                     if candidates.isEmpty {
@@ -433,7 +439,7 @@ struct CandidateDetailView: View {
             VStack(alignment: .leading, spacing: 12) {
                 JournalBadge(title: candidate.isSimulated ? "모의 방문 후보" : "아직 확정하지 않은 방문", systemImage: "location", pending: true)
                 Text(places.first(where: { $0.id == candidate.proposedRestaurantID })?.name ?? "삭제된 가게")
-                    .font(.largeTitle.weight(.bold)).fontDesign(.serif).foregroundStyle(FoodLogStyle.ink)
+                    .font(.title3.weight(.bold)).foregroundStyle(FoodLogStyle.ink)
                 Text(candidate.isSimulated ? "모의 이벤트로 만든 테스트 후보예요." : "이 가게 근처에서 진입 이벤트가 있었어요. 실제 방문 여부는 직접 확인해 주세요.")
                     .font(.subheadline).foregroundStyle(.secondary)
             }
@@ -487,10 +493,30 @@ struct StatTile: View {
     let label: String
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(value).font(.title3.weight(.bold)).fontDesign(.serif).foregroundStyle(FoodLogStyle.forest)
+            Text(value).font(.title3.weight(.bold)).foregroundStyle(FoodLogStyle.forest)
             Text(label).font(.caption).foregroundStyle(.secondary)
         }
         .editorialCard(padding: 14)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// 56×56 rounded food photo for a place, or the fork/bookmark icon when it has no photo.
+struct PlaceThumbnail: View {
+    let summary: VisitPhotoSummary?
+    let visited: Bool
+    var body: some View {
+        Group {
+            if let summary {
+                Image(uiImage: summary.image).resizable().scaledToFill()
+            } else {
+                Image(systemName: visited ? "fork.knife" : "bookmark")
+                    .font(.title3.weight(.medium)).foregroundStyle(FoodLogStyle.forest)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity).background(FoodLogStyle.sage)
+            }
+        }
+        .frame(width: 56, height: 56)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .accessibilityHidden(true)
     }
 }
